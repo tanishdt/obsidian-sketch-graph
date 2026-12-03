@@ -168,7 +168,15 @@ function draw(svg, data, selected) {
         el(g, 'circle', { cx: s.X(q.x), cy: s.Y(q.y), r: 6, class: 'sg-handle', 'data-handle': n });
       });
     }
-    if (it.label) el(g, 'text', { x: anchor[0] + (it.dx || 0), y: anchor[1] + (it.dy || 0), class: 'sg-label', style: `fill:${color}`, 'data-label': '1' }, it.label);
+    if (it.label) {
+      const x = anchor[0] + (it.dx || 0), y = anchor[1] + (it.dy || 0), rot = it.rot || 0;
+      el(g, 'text', { x, y, class: 'sg-label', style: `fill:${color}`, 'data-label': '1', transform: `rotate(${rot} ${x} ${y})` }, it.label);
+      if (it.id === selected) {
+        const rad = (rot * Math.PI) / 180, hx = x + 32 * Math.sin(rad), hy = y - 32 * Math.cos(rad);
+        el(g, 'line', { x1: x, y1: y, x2: hx, y2: hy, class: 'sg-stem' });
+        el(g, 'circle', { cx: hx, cy: hy, r: 6, class: 'sg-handle sg-rotate', 'data-rotate': '1', 'data-px': x, 'data-py': y });
+      }
+    }
   }
 }
 
@@ -178,7 +186,7 @@ const TOOLS = [
   ['curve', 'Curve', 'c'], ['pen', 'Pen', 'd'], ['text', 'Text', 't'], ['erase', 'Erase', 'e'],
 ];
 const HINTS = {
-  select: 'Drag to move. Double-click to rename. Delete removes. Drag a label to reposition it.',
+  select: 'Drag to move, double-click to rename, Delete removes. Rotate text: drag the round handle (Shift: 15° steps) or press [ ]. 0 resets.',
   point: 'Click to mark a point, type its name, press Enter. Snaps to intersections.',
   line: 'Click the start, then the end (or drag). Clicking a point attaches the line to it.',
   arrow: 'Click the start, then the end (or drag).',
@@ -291,6 +299,11 @@ class GraphEditor extends Modal {
   item(id) { return this.data.items.find((i) => i.id === id); }
   restyle(key, val) { const it = this.item(this.selected); if (it) { this.checkpoint(); it[key] = val; } }
 
+  rotate(angle) {
+    this.restyle('rot', ((((angle + 180) % 360) + 360) % 360) - 180);
+    this.render();
+  }
+
   remove(id) {
     const gone = this.item(id);
     if (!gone) return;
@@ -358,7 +371,8 @@ class GraphEditor extends Modal {
         const it = this.item(id);
         this.color = it.color || 'ink'; this.dashed = !!it.dashed;
         const handle = e.target.getAttribute('data-handle');
-        this.drag = { id, start: this.pixel(e), before: clone(this.data), orig: clone(it), handle: handle === null ? null : +handle, label: e.target.hasAttribute('data-label') && it.type !== 'text' };
+        const pivot = e.target.hasAttribute('data-rotate') ? [+e.target.getAttribute('data-px'), +e.target.getAttribute('data-py')] : null;
+        this.drag = { id, pivot, start: this.pixel(e), before: clone(this.data), orig: clone(it), handle: handle === null ? null : +handle, label: e.target.hasAttribute('data-label') && it.type !== 'text' };
         capture();
       }
     } else if (this.tool === 'point') {
@@ -396,7 +410,12 @@ class GraphEditor extends Modal {
       g.moved = true;
       const dx = s.ix(px) - s.ix(g.start[0]), dy = s.iy(py) - s.iy(g.start[1]);
       const shift = (q, o) => { q.x = +(o.x + dx).toFixed(4); q.y = +(o.y + dy).toFixed(4); };
-      if (g.label) { it.dx = Math.round((g.orig.dx || 0) + dpx); it.dy = Math.round((g.orig.dy || 0) + dpy); }
+      if (g.pivot) {
+        let a = (Math.atan2(px - g.pivot[0], g.pivot[1] - py) * 180) / Math.PI;
+        a = e.shiftKey ? Math.round(a / 15) * 15 : Math.round(a);
+        it.rot = a;
+      }
+      else if (g.label) { it.dx = Math.round((g.orig.dx || 0) + dpx); it.dy = Math.round((g.orig.dy || 0) + dpy); }
       else if (g.handle !== null) {
         const p = this.endpoint(this.locate(e, this.item(g.id).id));
         if (it.type === 'curve') it.pts[g.handle] = p; else it[g.handle ? 'b' : 'a'] = p;
@@ -519,6 +538,13 @@ class GraphEditor extends Modal {
       return;
     }
     if ((e.key === 'Delete' || e.key === 'Backspace') && this.selected) { stop(); return this.remove(this.selected); }
+    const turn = { BracketLeft: -1, BracketRight: 1 }[e.code];
+    if ((turn || e.key === '0') && this.selected) {
+      stop();
+      const it = this.item(this.selected);
+      if (!it || !it.label) return;
+      return this.rotate(turn ? (it.rot || 0) + turn * (e.shiftKey ? 1 : 15) : 0);
+    }
     if (k === 'g') { stop(); this.snap = !this.snap; return this.render(); }
     const t = TOOLS.find((x) => x[2] === k);
     if (t) { stop(); this.setTool(t[0]); }

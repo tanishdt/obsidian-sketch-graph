@@ -26,3 +26,5 @@
 .sg-name { position: absolute; width: 21%; min-width: 130px; z-index: 3; }
 .sg-foot { margin: 8px 0 0; }
 .sg-status { flex: 1; font-size: 12px; color: var(--text-muted, #666); }
+.sg-stem { stroke: var(--interactive-accent, #7c3aed); stroke-width: 1; stroke-dasharray: 3 3; }
+.sg-handle.sg-rotate { cursor: grab; }

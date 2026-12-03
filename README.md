@@ -36,6 +36,7 @@ For Canvas, add that note to the canvas (click the card first, then press Edit g
 | V | Select | Drag to move, double-click to rename, drag labels to reposition |
 | E | Erase | Click to delete |
 
+- Rotate any text or label to any angle: in Select mode click it, then drag the round handle (hold Shift for 15° steps), or press `[` / `]` (15°, with Shift 1°). `0` resets.
 - G toggles snapping (points, line intersections, half grid steps).
 - Lines that start or end on a point stay attached when you move it.
 - Ctrl/Cmd+Z undo, Ctrl/Cmd+Shift+Z redo, Delete removes the selection.
