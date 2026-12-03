@@ -21,6 +21,8 @@ Draw and label graphs with your mouse, inside your notes.
 Command palette (Ctrl/Cmd+P) > **Sketch Graph: Insert graph into note**. Then press **Edit graph** (or double-click the graph).
 
 For Canvas, add that note to the canvas (click the card first, then press Edit graph).
+<img width="1072" height="846" alt="image" src="https://github.com/user-attachments/assets/8a472a7c-1fc3-4160-9181-909f2c9f314b" />
+
 
 ## Drawing
 | Key | Tool | How |
