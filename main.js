@@ -1,0 +1,604 @@
+'use strict';
+const { Plugin, Modal, Notice, Scope, TFile } = require('obsidian');
+
+const LANG = 'sketchgraph';
+const NS = 'http://www.w3.org/2000/svg';
+const W = 720, H = 480, PAD = 48;
+const COLORS = { ink: 'var(--text-normal)', blue: '#3b82f6', red: '#ef4444', green: '#22a06b', orange: '#f59e0b', purple: '#8b5cf6' };
+
+const uid = () => Math.random().toString(36).slice(2, 9);
+const clone = (o) => JSON.parse(JSON.stringify(o));
+
+function blank() {
+  return { id: uid(), view: { xmin: 0, xmax: 10, ymin: 0, ymax: 10, step: 1, xlabel: 'x', ylabel: 'y', title: '', grid: true, numbers: true }, items: [] };
+}
+
+function parse(source) {
+  if (!source.trim()) return blank();
+  const d = JSON.parse(source);
+  const b = blank();
+  return { id: d.id || b.id, view: Object.assign(b.view, d.view), items: Array.isArray(d.items) ? d.items : [] };
+}
+
+function serialize(d) {
+  const items = d.items.map((i) => JSON.stringify(i)).join(',\n');
+  return `{"id":${JSON.stringify(d.id)},\n"view":${JSON.stringify(d.view)},\n"items":[\n${items}\n]}`.replace('[\n\n]', '[]');
+}
+
+const block = (d) => '```' + LANG + '\n' + serialize(d) + '\n```';
+
+/* Replace the sketchgraph block with this id inside markdown text. Returns null if not found. */
+function replaceBlock(text, data, lineHint) {
+  const lines = text.split('\n');
+  const found = [];
+  for (let i = 0; i < lines.length; i++) {
+    const open = lines[i].match(/^([\s>]*)(`{3,}|~{3,})\s*sketchgraph\s*$/);
+    if (!open) continue;
+    let j = i + 1;
+    while (j < lines.length && !lines[j].slice(open[1].length).trim().startsWith(open[2])) j++;
+    if (j >= lines.length) break;
+    const body = lines.slice(i + 1, j).map((l) => l.slice(open[1].length)).join('\n');
+    let id = null;
+    try { id = JSON.parse(body).id || null; } catch (e) { /* empty or invalid block */ }
+    found.push({ i, j, id, prefix: open[1], empty: !body.trim() });
+    i = j;
+  }
+  const same = found.filter((f) => f.id === data.id);
+  const pool = same.length ? same : found.filter((f) => f.empty);
+  const hit = pool.find((f) => f.i === lineHint) || pool[0];
+  if (!hit) return null;
+  const body = serialize(data).split('\n').map((l) => hit.prefix + l);
+  lines.splice(hit.i + 1, hit.j - hit.i - 1, ...body);
+  return lines.join('\n');
+}
+
+/* ---------- geometry ---------- */
+function scales(v) {
+  const sx = (W - 2 * PAD) / (v.xmax - v.xmin), sy = (H - 2 * PAD) / (v.ymax - v.ymin);
+  return {
+    X: (x) => PAD + (x - v.xmin) * sx,
+    Y: (y) => H - PAD - (y - v.ymin) * sy,
+    ix: (px) => v.xmin + (px - PAD) / sx,
+    iy: (py) => v.ymin + (H - PAD - py) / sy,
+  };
+}
+
+function resolve(data, p) {
+  if (p.ref) {
+    const t = data.items.find((i) => i.id === p.ref);
+    if (t) return t;
+  }
+  return p;
+}
+
+const endpoints = (it) => (it.type === 'curve' ? it.pts : it.type === 'line' || it.type === 'arrow' ? [it.a, it.b] : []);
+
+/* Screen-space polyline for any stroke (curves are Catmull-Rom splines). */
+function polyline(data, it) {
+  const s = scales(data.view);
+  const src = it.type === 'pen' ? it.pts.map((p) => ({ x: p[0], y: p[1] })) : endpoints(it).map((p) => resolve(data, p));
+  const P = src.map((p) => [s.X(p.x), s.Y(p.y)]);
+  if (it.type !== 'curve' || P.length < 3) return P;
+  const out = [P[0]];
+  for (let i = 0; i < P.length - 1; i++) {
+    const a = P[i - 1] || P[i], b = P[i], c = P[i + 1], d = P[i + 2] || c;
+    for (let k = 1; k <= 20; k++) {
+      const t = k / 20;
+      out.push([0, 1].map((n) => 0.5 * (2 * b[n] + (c[n] - a[n]) * t + (2 * a[n] - 5 * b[n] + 4 * c[n] - d[n]) * t * t + (3 * b[n] - a[n] - 3 * c[n] + d[n]) * t * t * t)));
+    }
+  }
+  return out;
+}
+
+function intersections(data) {
+  const strokes = data.items.filter((i) => ['line', 'arrow', 'curve'].includes(i.type)).map((i) => polyline(data, i));
+  const out = [];
+  for (let a = 0; a < strokes.length; a++) for (let b = a + 1; b < strokes.length; b++) {
+    const A = strokes[a], B = strokes[b];
+    for (let i = 1; i < A.length; i++) for (let j = 1; j < B.length; j++) {
+      const [x1, y1] = A[i - 1], [x2, y2] = A[i], [x3, y3] = B[j - 1], [x4, y4] = B[j];
+      const den = (x2 - x1) * (y4 - y3) - (y2 - y1) * (x4 - x3);
+      if (Math.abs(den) < 1e-9) continue;
+      const t = ((x3 - x1) * (y4 - y3) - (y3 - y1) * (x4 - x3)) / den;
+      const u = ((x3 - x1) * (y2 - y1) - (y3 - y1) * (x2 - x1)) / den;
+      if (t >= 0 && t <= 1 && u >= 0 && u <= 1) out.push([x1 + t * (x2 - x1), y1 + t * (y2 - y1)]);
+    }
+  }
+  return out;
+}
+
+/* ---------- drawing ---------- */
+function el(parent, tag, attrs = {}, text) {
+  const n = parent.ownerDocument.createElementNS(NS, tag);
+  for (const k in attrs) n.setAttribute(k, attrs[k]);
+  if (text !== undefined) n.textContent = text;
+  parent.appendChild(n);
+  return n;
+}
+
+function draw(svg, data, selected) {
+  while (svg.firstChild) svg.removeChild(svg.firstChild);
+  const v = data.view, s = scales(v);
+  svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+  const step = v.step > 0 && (v.xmax - v.xmin) / v.step <= 100 && (v.ymax - v.ymin) / v.step <= 100 ? v.step : Math.max(v.xmax - v.xmin, v.ymax - v.ymin) / 10;
+  const x0 = Math.min(Math.max(0, v.xmin), v.xmax), y0 = Math.min(Math.max(0, v.ymin), v.ymax);
+  const ticks = (min, max) => { const r = []; for (let k = Math.ceil(min / step - 1e-9); k * step <= max + 1e-9; k++) r.push(+(k * step).toFixed(6)); return r; };
+  for (const x of ticks(v.xmin, v.xmax)) {
+    if (v.grid) el(svg, 'line', { x1: s.X(x), x2: s.X(x), y1: PAD, y2: H - PAD, class: 'sg-grid' });
+    if (v.numbers && x !== x0) el(svg, 'text', { x: s.X(x), y: s.Y(y0) + 15, class: 'sg-num', 'text-anchor': 'middle' }, x);
+  }
+  for (const y of ticks(v.ymin, v.ymax)) {
+    if (v.grid) el(svg, 'line', { x1: PAD, x2: W - PAD, y1: s.Y(y), y2: s.Y(y), class: 'sg-grid' });
+    if (v.numbers && y !== y0) el(svg, 'text', { x: s.X(x0) - 7, y: s.Y(y) + 4, class: 'sg-num', 'text-anchor': 'end' }, y);
+  }
+  el(svg, 'line', { x1: PAD, x2: W - PAD + 12, y1: s.Y(y0), y2: s.Y(y0), class: 'sg-axis' });
+  el(svg, 'line', { x1: s.X(x0), x2: s.X(x0), y1: H - PAD, y2: PAD - 12, class: 'sg-axis' });
+  el(svg, 'text', { x: W - PAD + 12, y: Math.min(s.Y(y0) + 32, H - 6), class: 'sg-title', 'text-anchor': 'end', 'data-axis': 'xlabel' }, v.xlabel);
+  el(svg, 'text', { x: s.X(x0) + 8, y: PAD - 14, class: 'sg-title', 'data-axis': 'ylabel' }, v.ylabel);
+  if (v.title) el(svg, 'text', { x: W / 2, y: 20, class: 'sg-title sg-heading', 'text-anchor': 'middle', 'data-axis': 'title' }, v.title);
+
+  const order = [...data.items].sort((a, b) => (a.type === 'point') - (b.type === 'point'));
+  for (const it of order) {
+    const color = COLORS[it.color] || COLORS.ink;
+    const g = el(svg, 'g', { 'data-id': it.id, class: it.id === selected ? 'sg-item sg-selected' : 'sg-item' });
+    let anchor;
+    if (it.type === 'point') {
+      const x = s.X(it.x), y = s.Y(it.y);
+      el(g, 'circle', { cx: x, cy: y, r: 11, fill: 'transparent' });
+      el(g, 'circle', { cx: x, cy: y, r: 5, class: 'sg-dot', style: `fill:${color}` });
+      anchor = [x + 9, y - 9];
+    } else if (it.type === 'text') {
+      anchor = [s.X(it.x), s.Y(it.y)];
+    } else {
+      const P = polyline(data, it);
+      if (!P.length) continue;
+      const d = 'M' + P.map((p) => p[0].toFixed(1) + ' ' + p[1].toFixed(1)).join(' L');
+      el(g, 'path', { d, class: 'sg-hit' });
+      el(g, 'path', { d, class: 'sg-stroke', style: `stroke:${color}` + (it.dashed ? ';stroke-dasharray:7 6' : '') });
+      if (it.type === 'arrow' && P.length > 1) {
+        const [a, b] = [P[P.length - 2], P[P.length - 1]];
+        const ang = Math.atan2(b[1] - a[1], b[0] - a[0]);
+        const wing = (o) => `${b[0] - 13 * Math.cos(ang + o)},${b[1] - 13 * Math.sin(ang + o)}`;
+        el(g, 'polygon', { points: `${b[0]},${b[1]} ${wing(0.42)} ${wing(-0.42)}`, style: `fill:${color}` });
+      }
+      const end = P[P.length - 1];
+      anchor = [end[0] + 6, end[1] - 6];
+      if (it.id === selected && it.type !== 'pen') endpoints(it).forEach((p, n) => {
+        const q = resolve(data, p);
+        el(g, 'circle', { cx: s.X(q.x), cy: s.Y(q.y), r: 6, class: 'sg-handle', 'data-handle': n });
+      });
+    }
+    if (it.label) el(g, 'text', { x: anchor[0] + (it.dx || 0), y: anchor[1] + (it.dy || 0), class: 'sg-label', style: `fill:${color}`, 'data-label': '1' }, it.label);
+  }
+}
+
+/* ---------- editor ---------- */
+const TOOLS = [
+  ['select', 'Select', 'v'], ['point', 'Point', 'p'], ['line', 'Line', 'l'], ['arrow', 'Arrow', 'a'],
+  ['curve', 'Curve', 'c'], ['pen', 'Pen', 'd'], ['text', 'Text', 't'], ['erase', 'Erase', 'e'],
+];
+const HINTS = {
+  select: 'Drag to move. Double-click to rename. Delete removes. Drag a label to reposition it.',
+  point: 'Click to mark a point, type its name, press Enter. Snaps to intersections.',
+  line: 'Click the start, then the end (or drag). Clicking a point attaches the line to it.',
+  arrow: 'Click the start, then the end (or drag).',
+  curve: 'Click to add bends. Press Enter or double-click to finish.',
+  pen: 'Hold and draw freehand.',
+  text: 'Click where the text should go.',
+  erase: 'Click anything to delete it.',
+};
+
+class GraphEditor extends Modal {
+  constructor(app, data, onSave) {
+    super(app);
+    this.scope = new Scope(); // Esc is handled by the editor itself
+    this.data = clone(data);
+    this.original = serialize(data);
+    this.onSave = onSave;
+    this.tool = 'point'; this.color = 'ink'; this.dashed = false; this.snap = true;
+    this.selected = null; this.draft = null; this.drag = null; this.input = null;
+    this.undoStack = []; this.redoStack = [];
+  }
+
+  onOpen() {
+    this.modalEl.classList.add('sg-modal');
+    const root = this.contentEl, doc = root.ownerDocument;
+    root.textContent = '';
+    const h = (parent, tag, cls, text) => { const n = doc.createElement(tag); if (cls) n.className = cls; if (text) n.textContent = text; parent.appendChild(n); return n; };
+    const button = (parent, text, fn, title) => { const b = h(parent, 'button', '', text); b.type = 'button'; if (title) b.title = title; b.addEventListener('click', () => { this.commitInput(); fn(b); b.blur(); }); return b; };
+
+    const bar = h(root, 'div', 'sg-bar');
+    this.toolButtons = {};
+    for (const [id, name, key] of TOOLS) this.toolButtons[id] = button(bar, name, () => this.setTool(id), `Shortcut: ${key.toUpperCase()}`);
+
+    const bar2 = h(root, 'div', 'sg-bar');
+    this.swatches = {};
+    for (const c in COLORS) {
+      const b = button(bar2, '', () => { this.color = c; this.restyle('color', c); this.render(); }, c);
+      b.className = 'sg-swatch'; b.style.background = COLORS[c]; this.swatches[c] = b;
+    }
+    this.dashButton = button(bar2, 'Dashed', () => { this.dashed = !this.dashed; this.restyle('dashed', this.dashed); this.render(); });
+    this.snapButton = button(bar2, 'Snap', () => { this.snap = !this.snap; this.render(); }, 'Shortcut: G');
+    button(bar2, 'Undo', () => this.undo(), 'Ctrl/Cmd+Z');
+    button(bar2, 'Redo', () => this.redo(), 'Ctrl/Cmd+Shift+Z');
+    button(bar2, 'Axes', () => { this.panel.hidden = !this.panel.hidden; });
+
+    this.panel = h(root, 'div', 'sg-panel'); this.panel.hidden = true;
+    this.fields = {};
+    const field = (key, name, type) => {
+      const l = h(this.panel, 'label', '', name), i = h(l, 'input');
+      i.type = type; if (type === 'number') i.step = 'any';
+      if (type === 'checkbox') i.checked = this.data.view[key]; else i.value = this.data.view[key];
+      i.addEventListener('change', () => this.setView(key, type === 'checkbox' ? i.checked : type === 'number' ? parseFloat(i.value) : i.value));
+      this.fields[key] = i;
+    };
+    field('title', 'Title', 'text'); field('xlabel', 'X name', 'text'); field('ylabel', 'Y name', 'text');
+    for (const [k, n] of [['xmin', 'X min'], ['xmax', 'X max'], ['ymin', 'Y min'], ['ymax', 'Y max'], ['step', 'Grid step']]) field(k, n, 'number');
+    field('grid', 'Grid', 'checkbox'); field('numbers', 'Numbers', 'checkbox');
+
+    this.stage = h(root, 'div', 'sg-stage');
+    this.svg = el(this.stage, 'svg', { class: 'sg-svg sg-edit' });
+    const foot = h(root, 'div', 'sg-bar sg-foot');
+    this.status = h(foot, 'span', 'sg-status');
+    button(foot, 'Discard', () => { this.discard = true; this.close(); });
+    button(foot, 'Save', () => this.close()).classList.add('mod-cta');
+
+    this.svg.addEventListener('pointerdown', (e) => this.down(e));
+    this.svg.addEventListener('pointermove', (e) => this.move(e));
+    this.svg.addEventListener('pointerup', (e) => this.up(e));
+    this.svg.addEventListener('pointercancel', () => { this.drag = null; });
+    this.keyHandler = (e) => this.key(e);
+    this.doc = doc;
+    doc.addEventListener('keydown', this.keyHandler, true);
+    this.setTool('point');
+  }
+
+  onClose() {
+    this.commitInput();
+    if (this.draft && this.draft.type === 'curve') this.finishCurve(false);
+    this.doc.removeEventListener('keydown', this.keyHandler, true);
+    this.contentEl.textContent = '';
+    if (!this.discard && serialize(this.data) !== this.original) this.onSave(this.data);
+  }
+
+  setTool(t) {
+    if (this.draft && this.draft.type === 'curve') this.finishCurve(false);
+    this.tool = t; this.draft = null;
+    if (t !== 'select') this.selected = null;
+    this.render();
+  }
+
+  checkpoint(snapshot = clone(this.data)) { this.undoStack.push(snapshot); if (this.undoStack.length > 100) this.undoStack.shift(); this.redoStack = []; }
+  undo() { this.travel(this.undoStack, this.redoStack); }
+  redo() { this.travel(this.redoStack, this.undoStack); }
+  travel(from, to) {
+    this.draft = null;
+    if (!from.length) return this.render();
+    to.push(clone(this.data)); this.data = from.pop(); this.selected = null;
+    for (const k in this.fields) { const i = this.fields[k]; if (i.type === 'checkbox') i.checked = this.data.view[k]; else i.value = this.data.view[k]; }
+    this.render();
+  }
+
+  setView(key, value) {
+    const v = Object.assign({}, this.data.view, { [key]: value });
+    if (Number.isNaN(value) || v.xmax <= v.xmin || v.ymax <= v.ymin || v.step <= 0) {
+      this.fields[key].value = this.data.view[key];
+      return new Notice('Each max must be above its min, and grid step above zero.');
+    }
+    this.checkpoint(); this.data.view = v; this.render();
+  }
+
+  item(id) { return this.data.items.find((i) => i.id === id); }
+  restyle(key, val) { const it = this.item(this.selected); if (it) { this.checkpoint(); it[key] = val; } }
+
+  remove(id) {
+    const gone = this.item(id);
+    if (!gone) return;
+    this.checkpoint();
+    for (const it of this.data.items) for (const p of endpoints(it)) if (p.ref === id) { delete p.ref; p.x = gone.x; p.y = gone.y; }
+    this.data.items = this.data.items.filter((i) => i.id !== id);
+    this.selected = null; this.render();
+  }
+
+  pixel(e) {
+    const m = this.svg.getScreenCTM().inverse(), pt = this.svg.createSVGPoint();
+    pt.x = e.clientX; pt.y = e.clientY;
+    const q = pt.matrixTransform(m);
+    return [q.x, q.y];
+  }
+
+  /* Pointer position in graph units, snapped to points, then intersections, then half grid steps. */
+  locate(e, ignore) {
+    const [px, py] = this.pixel(e), v = this.data.view, s = scales(v);
+    const near = (x, y) => Math.hypot(x - px, y - py) < 11;
+    const round = (n) => +n.toFixed(4);
+    const clampX = (x) => Math.min(v.xmax, Math.max(v.xmin, x)), clampY = (y) => Math.min(v.ymax, Math.max(v.ymin, y));
+    if (this.snap) {
+      const p = this.data.items.find((i) => i.type === 'point' && i.id !== ignore && near(s.X(i.x), s.Y(i.y)));
+      if (p) return { x: p.x, y: p.y, ref: p.id };
+      if (!ignore) {
+        const c = intersections(this.data).find((q) => near(q[0], q[1]));
+        if (c) return { x: round(s.ix(c[0])), y: round(s.iy(c[1])) };
+      }
+      const h = v.step / 2, gx = Math.round(s.ix(px) / h) * h, gy = Math.round(s.iy(py) / h) * h;
+      if (near(s.X(gx), s.Y(gy))) return { x: round(clampX(gx)), y: round(clampY(gy)) };
+    }
+    return { x: round(clampX(s.ix(px))), y: round(clampY(s.iy(py))) };
+  }
+
+  endpoint(p) { return p.ref ? { ref: p.ref } : { x: p.x, y: p.y }; }
+
+  add(it) {
+    this.checkpoint();
+    Object.assign(it, { id: uid(), color: this.color });
+    if (this.dashed && !['point', 'text'].includes(it.type)) it.dashed = true;
+    this.data.items.push(it);
+    return it;
+  }
+
+  down(e) {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    if (this.input) { this.commitInput(); this.last = null; return; }
+    // The SVG is redrawn on each click, so the browser's dblclick event is unreliable. Detect it here.
+    const last = this.last;
+    this.last = { t: e.timeStamp, x: e.clientX, y: e.clientY };
+    if ((this.tool === 'select' || this.tool === 'curve') && last && e.timeStamp - last.t < 400 && Math.hypot(e.clientX - last.x, e.clientY - last.y) < 6) {
+      this.last = null;
+      return this.double(e);
+    }
+    const group = e.target.closest('[data-id]'), id = group && group.getAttribute('data-id');
+    const p = this.locate(e);
+    const capture = () => { try { this.svg.setPointerCapture(e.pointerId); } catch (x) { /* not supported */ } };
+
+    if (this.tool === 'erase') { if (id) this.remove(id); return; }
+    if (this.tool === 'select') {
+      this.selected = id;
+      if (id) {
+        const it = this.item(id);
+        this.color = it.color || 'ink'; this.dashed = !!it.dashed;
+        const handle = e.target.getAttribute('data-handle');
+        this.drag = { id, start: this.pixel(e), before: clone(this.data), orig: clone(it), handle: handle === null ? null : +handle, label: e.target.hasAttribute('data-label') && it.type !== 'text' };
+        capture();
+      }
+    } else if (this.tool === 'point') {
+      const it = this.add({ type: 'point', x: p.x, y: p.y, label: '' });
+      this.render(); this.rename(it.id);
+      return;
+    } else if (this.tool === 'text') {
+      const it = this.add({ type: 'text', x: p.x, y: p.y, label: '' });
+      this.render(); this.rename(it.id);
+      return;
+    } else if (this.tool === 'pen') {
+      this.draft = { type: 'pen', pts: [this.raw(e)] }; capture();
+    } else if (this.tool === 'curve') {
+      if (!this.draft) this.draft = { type: 'curve', pts: [] };
+      const last = this.draft.pts[this.draft.pts.length - 1];
+      const s = scales(this.data.view);
+      const q = last && resolve(this.data, last);
+      if (!q || Math.hypot(s.X(q.x) - s.X(p.x), s.Y(q.y) - s.Y(p.y)) > 6) this.draft.pts.push(this.endpoint(p));
+    } else if (!this.draft) {
+      this.draft = { type: this.tool, a: this.endpoint(p), b: this.endpoint(p), start: this.pixel(e) }; capture();
+    } else {
+      this.draft.b = this.endpoint(p); this.finishLine(); return;
+    }
+    this.render();
+  }
+
+  raw(e) { const [px, py] = this.pixel(e), s = scales(this.data.view); return [+s.ix(px).toFixed(3), +s.iy(py).toFixed(3)]; }
+
+  move(e) {
+    const d = this.draft;
+    if (this.drag) {
+      const g = this.drag, it = this.item(g.id), [px, py] = this.pixel(e), s = scales(this.data.view);
+      const dpx = px - g.start[0], dpy = py - g.start[1];
+      if (!g.moved && Math.hypot(dpx, dpy) < 3) return;
+      g.moved = true;
+      const dx = s.ix(px) - s.ix(g.start[0]), dy = s.iy(py) - s.iy(g.start[1]);
+      const shift = (q, o) => { q.x = +(o.x + dx).toFixed(4); q.y = +(o.y + dy).toFixed(4); };
+      if (g.label) { it.dx = Math.round((g.orig.dx || 0) + dpx); it.dy = Math.round((g.orig.dy || 0) + dpy); }
+      else if (g.handle !== null) {
+        const p = this.endpoint(this.locate(e, this.item(g.id).id));
+        if (it.type === 'curve') it.pts[g.handle] = p; else it[g.handle ? 'b' : 'a'] = p;
+      } else if (it.type === 'point' || it.type === 'text') { const p = this.locate(e, it.id); it.x = p.x; it.y = p.y; }
+      else if (it.type === 'pen') it.pts = g.orig.pts.map((q) => [+(q[0] + dx).toFixed(3), +(q[1] + dy).toFixed(3)]);
+      else {
+        const now = endpoints(it), was = endpoints(g.orig);
+        now.forEach((q, n) => { if (!q.ref) shift(q, was[n]); });
+      }
+      return this.render();
+    }
+    if (!d) return;
+    if (d.type === 'pen') d.pts.push(this.raw(e));
+    else if (d.type === 'curve') d.hover = this.endpoint(this.locate(e));
+    else d.b = this.endpoint(this.locate(e));
+    this.render();
+  }
+
+  up(e) {
+    if (this.drag) { if (this.drag.moved) this.checkpoint(this.drag.before); this.drag = null; return this.render(); }
+    const d = this.draft;
+    if (!d) return;
+    if (d.type === 'pen') {
+      this.draft = null;
+      if (d.pts.length > 1) this.add({ type: 'pen', pts: d.pts, label: '' });
+      this.render();
+    } else if (d.start) {
+      const [px, py] = this.pixel(e);
+      if (Math.hypot(px - d.start[0], py - d.start[1]) > 8) { d.b = this.endpoint(this.locate(e)); this.finishLine(); }
+    }
+  }
+
+  finishLine() {
+    const d = this.draft; this.draft = null;
+    const a = resolve(this.data, d.a), b = resolve(this.data, d.b);
+    if (a.x === b.x && a.y === b.y) return this.render();
+    const it = this.add({ type: d.type, a: d.a, b: d.b, label: '' });
+    this.render(); this.rename(it.id);
+  }
+
+  finishCurve(ask = true) {
+    const d = this.draft; this.draft = null;
+    if (!d || d.pts.length < 2) return this.render();
+    const it = this.add({ type: 'curve', pts: d.pts, label: '' });
+    this.render(); if (ask) this.rename(it.id);
+  }
+
+  double(e) {
+    if (this.tool === 'curve') return this.finishCurve();
+    if (this.tool !== 'select') return;
+    const hit = this.doc.elementFromPoint(e.clientX, e.clientY);
+    const axis = hit && hit.getAttribute('data-axis');
+    const group = hit && hit.closest('[data-id]');
+    if (group) this.rename(group.getAttribute('data-id'));
+    else if (axis) this.prompt(hit.getAttribute('x'), hit.getAttribute('y'), this.data.view[axis], (t) => { this.fields[axis].value = t; this.setView(axis, t); });
+  }
+
+  rename(id) {
+    const it = this.item(id);
+    if (!it) return;
+    const node = this.svg.querySelector(`[data-id="${id}"]`);
+    let x, y;
+    const label = node && node.querySelector('[data-label]');
+    if (label) { x = label.getAttribute('x'); y = label.getAttribute('y'); }
+    else if (it.type === 'point' || it.type === 'text') { const s = scales(this.data.view); x = s.X(it.x) + 9; y = s.Y(it.y) - 9; }
+    else { const P = polyline(this.data, it); [x, y] = P[P.length - 1]; }
+    this.prompt(x, y, it.label || '', (text) => {
+      const cur = this.item(id);
+      if (!cur) return;
+      if (cur.type === 'text' && !text) this.data.items = this.data.items.filter((i) => i.id !== id);
+      else if (text !== (cur.label || '')) { if (cur.label) this.checkpoint(); cur.label = text; }
+      this.render();
+    }, () => { if (it.type === 'text' && !it.label) { this.data.items = this.data.items.filter((i) => i.id !== id); this.render(); } });
+  }
+
+  prompt(x, y, value, done, cancel) {
+    this.commitInput();
+    const i = this.doc.createElement('input');
+    i.type = 'text'; i.className = 'sg-name'; i.value = value; i.placeholder = 'Name, then Enter';
+    i.style.left = Math.min(78, Math.max(0, (x / W) * 100)) + '%';
+    i.style.top = Math.min(92, Math.max(0, ((y - 18) / H) * 100)) + '%';
+    this.stage.appendChild(i);
+    this.input = { i, done, cancel };
+    i.focus(); i.select();
+    i.addEventListener('blur', () => { if (this.input && this.input.i === i && this.doc.activeElement !== i) this.commitInput(); });
+    // focus again once the pointer event that opened the box has finished
+    setTimeout(() => { if (this.input && this.input.i === i) i.focus(); }, 0);
+  }
+
+  commitInput(save = true) {
+    const p = this.input;
+    if (!p) return;
+    this.input = null;
+    const text = p.i.value.trim();
+    p.i.remove();
+    if (save) p.done(text); else if (p.cancel) p.cancel();
+  }
+
+  key(e) {
+    const stop = () => { e.preventDefault(); e.stopPropagation(); };
+    if (this.input) {
+      if (e.key === 'Enter' && !e.isComposing) { stop(); this.commitInput(); }
+      else if (e.key === 'Escape') { stop(); this.commitInput(false); }
+      return;
+    }
+    if (e.target && e.target.tagName === 'INPUT') return;
+    const k = e.key.toLowerCase(), mod = e.ctrlKey || e.metaKey;
+    if (mod && k === 'z') { stop(); return e.shiftKey ? this.redo() : this.undo(); }
+    if (mod && k === 'y') { stop(); return this.redo(); }
+    if (mod || e.altKey) return;
+    if (e.key === 'Escape') {
+      stop();
+      if (this.draft || this.selected) { this.draft = null; this.selected = null; return this.render(); }
+      return this.close();
+    }
+    if (e.key === 'Enter' || e.key === 'F2') {
+      stop();
+      if (this.draft && this.draft.type === 'curve') return this.finishCurve();
+      if (this.selected) this.rename(this.selected);
+      return;
+    }
+    if ((e.key === 'Delete' || e.key === 'Backspace') && this.selected) { stop(); return this.remove(this.selected); }
+    if (k === 'g') { stop(); this.snap = !this.snap; return this.render(); }
+    const t = TOOLS.find((x) => x[2] === k);
+    if (t) { stop(); this.setTool(t[0]); }
+  }
+
+  render() {
+    let data = this.data;
+    const d = this.draft;
+    if (d) {
+      const ghost = Object.assign({}, d, { id: 'draft', color: this.color, dashed: this.dashed });
+      if (d.type === 'curve' && d.hover) ghost.pts = [...d.pts, d.hover];
+      data = Object.assign({}, this.data, { items: [...this.data.items, ghost] });
+    }
+    draw(this.svg, data, this.selected);
+    for (const id in this.toolButtons) this.toolButtons[id].classList.toggle('sg-on', id === this.tool);
+    for (const c in this.swatches) this.swatches[c].classList.toggle('sg-on', c === this.color);
+    this.dashButton.classList.toggle('sg-on', this.dashed);
+    this.snapButton.classList.toggle('sg-on', this.snap);
+    this.status.textContent = HINTS[this.tool];
+  }
+}
+
+/* ---------- plugin ---------- */
+class SketchGraphPlugin extends Plugin {
+  async onload() {
+    this.registerMarkdownCodeBlockProcessor(LANG, (source, host, ctx) => this.renderBlock(source, host, ctx));
+
+    this.addCommand({
+      id: 'insert-graph', name: 'Insert graph into note',
+      editorCallback: (editor) => {
+        const data = blank(), at = editor.getCursor();
+        const lead = at.ch === 0 ? '' : '\n';
+        editor.replaceSelection(lead + block(data) + '\n');
+      },
+    });
+
+  }
+
+  /* Write the new version back into the note it came from. */
+  async save(data, path, line) {
+    const file = this.app.vault.getAbstractFileByPath(path);
+    let ok = false;
+    if (file instanceof TFile && file.extension === 'md') {
+      await this.app.vault.process(file, (text) => {
+        const next = replaceBlock(text, data, line);
+        ok = next !== null;
+        return ok ? next : text;
+      });
+    }
+    if (!ok) this.rescue(data);
+  }
+
+  rescue(data) {
+    navigator.clipboard.writeText(block(data));
+    new Notice('Sketch Graph could not find the original block. The updated graph is on your clipboard, paste it over the old one.', 10000);
+  }
+
+  renderBlock(source, host, ctx) {
+    host.classList.add('sg-block');
+    let data;
+    try { data = parse(source); }
+    catch (e) { host.textContent = 'Sketch Graph: this block has invalid data (' + e.message + ')'; return; }
+    const doc = host.ownerDocument;
+    const edit = doc.createElement('button');
+    edit.type = 'button'; edit.className = 'sg-editbtn'; edit.textContent = 'Edit graph';
+    host.appendChild(edit);
+    const svg = el(host, 'svg', { class: 'sg-svg' });
+    draw(svg, data);
+    const open = (e) => {
+      e.preventDefault(); e.stopPropagation();
+      const info = ctx.getSectionInfo(host);
+      const path = ctx.sourcePath, line = info ? info.lineStart : undefined;
+      new GraphEditor(this.app, data, (d) => { data = d; draw(svg, d); this.save(d, path, line); }).open();
+    };
+    // keep Live Preview and embeds from treating these as drag or "edit source" clicks
+    for (const type of ['pointerdown', 'mousedown', 'touchstart']) edit.addEventListener(type, (e) => e.stopPropagation());
+    edit.addEventListener('click', open);
+    svg.addEventListener('dblclick', open);
+  }
+}
+
+module.exports = SketchGraphPlugin;
+module.exports.internals = { GraphEditor, replaceBlock, parse, serialize, block, blank };
