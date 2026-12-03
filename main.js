@@ -116,7 +116,7 @@ function el(parent, tag, attrs = {}, text) {
   return n;
 }
 
-function draw(svg, data, selected) {
+function draw(svg, data, selected = []) {
   while (svg.firstChild) svg.removeChild(svg.firstChild);
   const v = data.view, s = scales(v);
   svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
@@ -140,7 +140,8 @@ function draw(svg, data, selected) {
   const order = [...data.items].sort((a, b) => (a.type === 'point') - (b.type === 'point'));
   for (const it of order) {
     const color = COLORS[it.color] || COLORS.ink;
-    const g = el(svg, 'g', { 'data-id': it.id, class: it.id === selected ? 'sg-item sg-selected' : 'sg-item' });
+    const g = el(svg, 'g', { 'data-id': it.id, class: selected.includes(it.id) ? 'sg-item sg-selected' : 'sg-item' });
+    const single = selected.length === 1 && selected[0] === it.id;
     let anchor;
     if (it.type === 'point') {
       const x = s.X(it.x), y = s.Y(it.y);
@@ -163,7 +164,7 @@ function draw(svg, data, selected) {
       }
       const end = P[P.length - 1];
       anchor = [end[0] + 6, end[1] - 6];
-      if (it.id === selected && it.type !== 'pen') endpoints(it).forEach((p, n) => {
+      if (single && it.type !== 'pen') endpoints(it).forEach((p, n) => {
         const q = resolve(data, p);
         el(g, 'circle', { cx: s.X(q.x), cy: s.Y(q.y), r: 6, class: 'sg-handle', 'data-handle': n });
       });
@@ -171,7 +172,7 @@ function draw(svg, data, selected) {
     if (it.label) {
       const x = anchor[0] + (it.dx || 0), y = anchor[1] + (it.dy || 0), rot = it.rot || 0;
       el(g, 'text', { x, y, class: 'sg-label', style: `fill:${color}`, 'data-label': '1', transform: `rotate(${rot} ${x} ${y})` }, it.label);
-      if (it.id === selected) {
+      if (single) {
         const rad = (rot * Math.PI) / 180, hx = x + 32 * Math.sin(rad), hy = y - 32 * Math.cos(rad);
         el(g, 'line', { x1: x, y1: y, x2: hx, y2: hy, class: 'sg-stem' });
         el(g, 'circle', { cx: hx, cy: hy, r: 6, class: 'sg-handle sg-rotate', 'data-rotate': '1', 'data-px': x, 'data-py': y });
@@ -186,7 +187,7 @@ const TOOLS = [
   ['curve', 'Curve', 'c'], ['pen', 'Pen', 'd'], ['text', 'Text', 't'], ['erase', 'Erase', 'e'],
 ];
 const HINTS = {
-  select: 'Drag to move, double-click to rename, Delete removes. Rotate text: drag the round handle (Shift: 15° steps) or press [ ]. 0 resets.',
+  select: 'Drag to move, Shift+click to select several, double-click to rename, Delete removes. Rotate text: drag the round handle (Shift: 15° steps) or press [ ]. 0 resets.',
   point: 'Click to mark a point, type its name, press Enter. Snaps to intersections.',
   line: 'Click the start, then the end (or drag). Clicking a point attaches the line to it.',
   arrow: 'Click the start, then the end (or drag).',
@@ -204,7 +205,7 @@ class GraphEditor extends Modal {
     this.original = serialize(data);
     this.onSave = onSave;
     this.tool = 'point'; this.color = 'ink'; this.dashed = false; this.snap = true;
-    this.selected = null; this.draft = null; this.drag = null; this.input = null;
+    this.selected = []; this.draft = null; this.drag = null; this.input = null;
     this.undoStack = []; this.redoStack = [];
   }
 
@@ -229,6 +230,7 @@ class GraphEditor extends Modal {
     this.snapButton = button(bar2, 'Snap', () => { this.snap = !this.snap; this.render(); }, 'Shortcut: G');
     button(bar2, 'Undo', () => this.undo(), 'Ctrl/Cmd+Z');
     button(bar2, 'Redo', () => this.redo(), 'Ctrl/Cmd+Shift+Z');
+    button(bar2, 'Delete', () => this.remove(...this.selected), 'Delete key');
     button(bar2, 'Axes', () => { this.panel.hidden = !this.panel.hidden; });
 
     this.panel = h(root, 'div', 'sg-panel'); this.panel.hidden = true;
@@ -245,6 +247,7 @@ class GraphEditor extends Modal {
     field('grid', 'Grid', 'checkbox'); field('numbers', 'Numbers', 'checkbox');
 
     this.stage = h(root, 'div', 'sg-stage');
+    this.stage.tabIndex = -1;
     this.svg = el(this.stage, 'svg', { class: 'sg-svg sg-edit' });
     const foot = h(root, 'div', 'sg-bar sg-foot');
     this.status = h(foot, 'span', 'sg-status');
@@ -256,6 +259,12 @@ class GraphEditor extends Modal {
     this.svg.addEventListener('pointerup', (e) => this.up(e));
     this.svg.addEventListener('pointercancel', () => { this.drag = null; });
     this.keyHandler = (e) => this.key(e);
+    // Obsidian delivers keys through the modal's scope, so Delete is registered there too
+    for (const name of ['Delete', 'Backspace']) this.scope.register(null, name, (e) => {
+      if (this.input || (e.target && e.target.tagName === 'INPUT')) return true;
+      this.remove(...this.selected);
+      return false;
+    });
     this.doc = doc;
     doc.addEventListener('keydown', this.keyHandler, true);
     this.setTool('point');
@@ -272,7 +281,7 @@ class GraphEditor extends Modal {
   setTool(t) {
     if (this.draft && this.draft.type === 'curve') this.finishCurve(false);
     this.tool = t; this.draft = null;
-    if (t !== 'select') this.selected = null;
+    if (t !== 'select') this.selected = [];
     this.render();
   }
 
@@ -282,7 +291,7 @@ class GraphEditor extends Modal {
   travel(from, to) {
     this.draft = null;
     if (!from.length) return this.render();
-    to.push(clone(this.data)); this.data = from.pop(); this.selected = null;
+    to.push(clone(this.data)); this.data = from.pop(); this.selected = [];
     for (const k in this.fields) { const i = this.fields[k]; if (i.type === 'checkbox') i.checked = this.data.view[k]; else i.value = this.data.view[k]; }
     this.render();
   }
@@ -297,20 +306,28 @@ class GraphEditor extends Modal {
   }
 
   item(id) { return this.data.items.find((i) => i.id === id); }
-  restyle(key, val) { const it = this.item(this.selected); if (it) { this.checkpoint(); it[key] = val; } }
+  chosen() { return this.selected.map((id) => this.item(id)).filter(Boolean); }
+  restyle(key, val) { const list = this.chosen(); if (list.length) { this.checkpoint(); for (const it of list) it[key] = val; } }
 
-  rotate(angle) {
-    this.restyle('rot', ((((angle + 180) % 360) + 360) % 360) - 180);
+  /* Turn every selected label by a step, or set it back to zero when step is 0. */
+  rotate(step) {
+    const list = this.chosen().filter((i) => i.label);
+    if (!list.length) return;
+    this.checkpoint();
+    for (const it of list) it.rot = step ? ((((it.rot || 0) + step + 180) % 360 + 360) % 360) - 180 : 0;
     this.render();
   }
 
-  remove(id) {
-    const gone = this.item(id);
-    if (!gone) return;
+  remove(...ids) {
+    const gone = ids.map((id) => this.item(id)).filter(Boolean);
+    if (!gone.length) return;
     this.checkpoint();
-    for (const it of this.data.items) for (const p of endpoints(it)) if (p.ref === id) { delete p.ref; p.x = gone.x; p.y = gone.y; }
-    this.data.items = this.data.items.filter((i) => i.id !== id);
-    this.selected = null; this.render();
+    for (const it of this.data.items) for (const p of endpoints(it)) {
+      const t = p.ref && gone.find((g) => g.id === p.ref);
+      if (t) { delete p.ref; p.x = t.x; p.y = t.y; }
+    }
+    this.data.items = this.data.items.filter((i) => !gone.includes(i));
+    this.selected = []; this.render();
   }
 
   pixel(e) {
@@ -352,6 +369,7 @@ class GraphEditor extends Modal {
   down(e) {
     if (e.button !== 0) return;
     e.preventDefault();
+    this.stage.focus({ preventScroll: true }); // so Delete and shortcuts act on the graph
     if (this.input) { this.commitInput(); this.last = null; return; }
     // The SVG is redrawn on each click, so the browser's dblclick event is unreliable. Detect it here.
     const last = this.last;
@@ -366,13 +384,21 @@ class GraphEditor extends Modal {
 
     if (this.tool === 'erase') { if (id) this.remove(id); return; }
     if (this.tool === 'select') {
-      this.selected = id;
-      if (id) {
-        const it = this.item(id);
+      const handle = e.target.getAttribute('data-handle');
+      const pivot = e.target.hasAttribute('data-rotate') ? [+e.target.getAttribute('data-px'), +e.target.getAttribute('data-py')] : null;
+      const onHandle = handle !== null || !!pivot;
+      if (e.shiftKey && !onHandle) {
+        // Shift+click adds to or removes from the selection
+        if (id) this.selected = this.selected.includes(id) ? this.selected.filter((x) => x !== id) : [...this.selected, id];
+        this.last = null;
+        return this.render();
+      }
+      if (!id) this.selected = [];
+      else {
+        if (!this.selected.includes(id)) this.selected = [id];
+        const it = this.item(id), group = this.selected.length > 1;
         this.color = it.color || 'ink'; this.dashed = !!it.dashed;
-        const handle = e.target.getAttribute('data-handle');
-        const pivot = e.target.hasAttribute('data-rotate') ? [+e.target.getAttribute('data-px'), +e.target.getAttribute('data-py')] : null;
-        this.drag = { id, pivot, start: this.pixel(e), before: clone(this.data), orig: clone(it), handle: handle === null ? null : +handle, label: e.target.hasAttribute('data-label') && it.type !== 'text' };
+        this.drag = { id, pivot, group, start: this.pixel(e), before: clone(this.data), orig: clone(it), handle: handle === null ? null : +handle, label: !group && e.target.hasAttribute('data-label') && it.type !== 'text' };
         capture();
       }
     } else if (this.tool === 'point') {
@@ -410,7 +436,21 @@ class GraphEditor extends Modal {
       g.moved = true;
       const dx = s.ix(px) - s.ix(g.start[0]), dy = s.iy(py) - s.iy(g.start[1]);
       const shift = (q, o) => { q.x = +(o.x + dx).toFixed(4); q.y = +(o.y + dy).toFixed(4); };
-      if (g.pivot) {
+      if (g.group) {
+        const half = this.data.view.step / 2;
+        const ux = this.snap ? Math.round(dx / half) * half : dx, uy = this.snap ? Math.round(dy / half) * half : dy;
+        const add = (n, d) => +(n + d).toFixed(4);
+        for (const cur of this.chosen()) {
+          const was = g.before.items.find((i) => i.id === cur.id);
+          if (cur.type === 'point' || cur.type === 'text') { cur.x = add(was.x, ux); cur.y = add(was.y, uy); }
+          else if (cur.type === 'pen') cur.pts = was.pts.map((q) => [add(q[0], ux), add(q[1], uy)]);
+          else {
+            const old = endpoints(was);
+            endpoints(cur).forEach((q, n) => { if (!q.ref) { q.x = add(old[n].x, ux); q.y = add(old[n].y, uy); } });
+          }
+        }
+      }
+      else if (g.pivot) {
         let a = (Math.atan2(px - g.pivot[0], g.pivot[1] - py) * 180) / Math.PI;
         a = e.shiftKey ? Math.round(a / 15) * 15 : Math.round(a);
         it.rot = a;
@@ -435,7 +475,12 @@ class GraphEditor extends Modal {
   }
 
   up(e) {
-    if (this.drag) { if (this.drag.moved) this.checkpoint(this.drag.before); this.drag = null; return this.render(); }
+    if (this.drag) {
+      const g = this.drag; this.drag = null;
+      if (g.moved) this.checkpoint(g.before);
+      else if (g.group) this.selected = [g.id]; // a plain click on one of many selects just that one
+      return this.render();
+    }
     const d = this.draft;
     if (!d) return;
     if (d.type === 'pen') {
@@ -525,25 +570,24 @@ class GraphEditor extends Modal {
     const k = e.key.toLowerCase(), mod = e.ctrlKey || e.metaKey;
     if (mod && k === 'z') { stop(); return e.shiftKey ? this.redo() : this.undo(); }
     if (mod && k === 'y') { stop(); return this.redo(); }
+    if (mod && k === 'a') { stop(); this.setTool('select'); this.selected = this.data.items.map((i) => i.id); return this.render(); }
     if (mod || e.altKey) return;
     if (e.key === 'Escape') {
       stop();
-      if (this.draft || this.selected) { this.draft = null; this.selected = null; return this.render(); }
+      if (this.draft || this.selected.length) { this.draft = null; this.selected = []; return this.render(); }
       return this.close();
     }
     if (e.key === 'Enter' || e.key === 'F2') {
       stop();
       if (this.draft && this.draft.type === 'curve') return this.finishCurve();
-      if (this.selected) this.rename(this.selected);
+      if (this.selected.length === 1) this.rename(this.selected[0]);
       return;
     }
-    if ((e.key === 'Delete' || e.key === 'Backspace') && this.selected) { stop(); return this.remove(this.selected); }
+    if (e.key === 'Delete' || e.key === 'Backspace') { stop(); return this.remove(...this.selected); }
     const turn = { BracketLeft: -1, BracketRight: 1 }[e.code];
-    if ((turn || e.key === '0') && this.selected) {
+    if ((turn || e.key === '0') && this.selected.length) {
       stop();
-      const it = this.item(this.selected);
-      if (!it || !it.label) return;
-      return this.rotate(turn ? (it.rot || 0) + turn * (e.shiftKey ? 1 : 15) : 0);
+      return this.rotate(turn ? turn * (e.shiftKey ? 1 : 15) : 0);
     }
     if (k === 'g') { stop(); this.snap = !this.snap; return this.render(); }
     const t = TOOLS.find((x) => x[2] === k);
@@ -583,18 +627,75 @@ class SketchGraphPlugin extends Plugin {
 
   }
 
-  /* Write the new version back into the note it came from. */
+  /* Write the new version back to wherever the block is stored. The clipboard is the last resort. */
   async save(data, path, line) {
-    const file = this.app.vault.getAbstractFileByPath(path);
-    let ok = false;
-    if (file instanceof TFile && file.extension === 'md') {
-      await this.app.vault.process(file, (text) => {
-        const next = replaceBlock(text, data, line);
-        ok = next !== null;
-        return ok ? next : text;
-      });
+    try {
+      if (await this.store(data, path, line)) return;
+      // Obsidian writes edits to disk after a short delay, so look once more
+      await new Promise((done) => setTimeout(done, 2500));
+      if (await this.store(data, path, line)) return;
+    } catch (e) {
+      console.error('Sketch Graph: save failed', e);
     }
-    if (!ok) this.rescue(data);
+    this.rescue(data);
+  }
+
+  async store(data, path, line) {
+    const own = path ? this.app.vault.getAbstractFileByPath(path) : null;
+    if (own instanceof TFile && own.extension === 'md' && (await this.writeNote(own, data, line))) return true;
+    if (this.writeOpenCard(data)) return true;
+    if (own instanceof TFile && own.extension === 'canvas' && (await this.writeCanvas(own, data))) return true;
+    // The reported path did not hold the block: search the vault for this graph's id
+    for (const file of this.app.vault.getFiles()) {
+      if (file.extension !== 'md' && file.extension !== 'canvas') continue;
+      if (!(await this.app.vault.cachedRead(file)).includes(data.id)) continue;
+      if (file.extension === 'md' ? await this.writeNote(file, data) : await this.writeCanvas(file, data)) return true;
+    }
+    return false;
+  }
+
+  /* Only touch a block that carries this id, except in the note the graph was opened from. */
+  async writeNote(file, data, line) {
+    let ok = false;
+    await this.app.vault.process(file, (text) => {
+      if (line === undefined && !text.includes(`"${data.id}"`)) return text;
+      const next = replaceBlock(text, data, line);
+      ok = next !== null;
+      return ok ? next : text;
+    });
+    return ok;
+  }
+
+  /* A graph typed into a text card on an open canvas. */
+  writeOpenCard(data) {
+    for (const leaf of this.app.workspace.getLeavesOfType('canvas')) {
+      const canvas = leaf.view && leaf.view.canvas;
+      if (!canvas || !canvas.nodes) continue;
+      for (const node of canvas.nodes.values()) {
+        if (typeof node.text !== 'string' || !node.text.includes(`"${data.id}"`)) continue;
+        const next = replaceBlock(node.text, data);
+        if (next === null) continue;
+        node.setText(next);
+        canvas.requestSave();
+        return true;
+      }
+    }
+    return false;
+  }
+
+  async writeCanvas(file, data) {
+    let ok = false;
+    await this.app.vault.process(file, (raw) => {
+      let json;
+      try { json = JSON.parse(raw); } catch (e) { return raw; }
+      for (const node of json.nodes || []) {
+        if (typeof node.text !== 'string' || !node.text.includes(`"${data.id}"`)) continue;
+        const next = replaceBlock(node.text, data);
+        if (next !== null) { node.text = next; ok = true; break; }
+      }
+      return ok ? JSON.stringify(json, null, '\t') : raw;
+    });
+    return ok;
   }
 
   rescue(data) {
