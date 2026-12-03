@@ -3,6 +3,16 @@
 Draw and label graphs with your mouse, inside your notes.
 
 ## Install
+
+### Recommended: BRAT
+[BRAT](https://github.com/TfTHacker/obsidian42-brat) installs the plugin straight from GitHub and can keep it updated.
+
+1. In Obsidian: Settings > Community plugins > turn off Restricted mode > Browse, then install and enable **BRAT**.
+2. Open the command palette (Ctrl/Cmd+P) and run **BRAT: Add a beta plugin for testing**.
+3. Paste `https://github.com/tanishdt/obsidian-sketch-graph`, choose the latest version if asked, and click **Add plugin**.
+4. Check that **Sketch Graph** is enabled under Settings > Community plugins.
+
+### Manual
 1. Create the folder `<your vault>/.obsidian/plugins/sketch-graph/` and download `main.js`, `manifest.json` and `styles.css` into it.
    (`.obsidian` is a hidden folder. On Mac press Cmd+Shift+. in Finder.)
 2. In Obsidian: Settings > Community plugins > turn off Restricted mode, press refresh, enable **Sketch Graph**.
