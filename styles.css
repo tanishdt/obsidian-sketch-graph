@@ -7,6 +7,10 @@
 .sg-block { padding-top: 30px; }
 .sg-resize { position: absolute; right: 0; bottom: 0; width: 18px; height: 18px; cursor: nwse-resize; touch-action: none; opacity: .6; background: linear-gradient(135deg, transparent 50%, var(--interactive-accent, #7c3aed) 50%); border-radius: 0 0 4px 0; }
 .sg-resize:hover { opacity: 1; }
+.sg-area { fill-opacity: .22; stroke: none; }
+.sg-area.sg-ghost { stroke: var(--interactive-accent, #7c3aed); stroke-dasharray: 5 4; }
+.sg-selected .sg-area { fill-opacity: .36; }
+.sg-actions button.sg-armed { background: #ef4444; color: #fff; opacity: 1; }
 .sg-grid { stroke: var(--background-modifier-border, #ddd); stroke-width: 1; }
 .sg-axis { stroke: var(--text-muted, #666); stroke-width: 1.6; }
 .sg-num { fill: var(--text-faint, #999); font-size: 11px; }

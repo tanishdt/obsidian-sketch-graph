@@ -61,6 +61,16 @@ function replaceBlock(text, data, lineHint) {
 /* A copy gets its own id so that saving one graph never touches the other. */
 const copyOf = (data) => Object.assign(clone(data), { id: uid() });
 
+/* Remove the graph's block. Returns null if not found. */
+function removeBlock(text, data, lineHint) {
+  const f = findBlock(text, data, lineHint);
+  if (!f) return null;
+  const { lines, hit } = f;
+  lines.splice(hit.i, hit.j - hit.i + 1);
+  if (hit.i > 0 && lines[hit.i - 1] === '' && lines[hit.i] === '') lines.splice(hit.i, 1);
+  return lines.join('\n');
+}
+
 /* Insert a copy of the graph right below the original. Returns null if not found. */
 function duplicateBlock(text, data, lineHint) {
   const f = findBlock(text, data, lineHint);
@@ -90,7 +100,8 @@ function resolve(data, p) {
   return p;
 }
 
-const endpoints = (it) => (it.type === 'curve' ? it.pts : it.type === 'line' || it.type === 'arrow' ? [it.a, it.b] : []);
+const isPath = (it) => !!it && (it.type === 'curve' || it.type === 'fill');
+const endpoints = (it) => (isPath(it) ? it.pts : it.type === 'line' || it.type === 'arrow' ? [it.a, it.b] : []);
 
 /* Screen-space polyline for any stroke (curves are Catmull-Rom splines). */
 function polyline(data, it) {
@@ -111,6 +122,10 @@ function polyline(data, it) {
 
 function intersections(data) {
   const strokes = data.items.filter((i) => ['line', 'arrow', 'curve'].includes(i.type)).map((i) => polyline(data, i));
+  // the axes count too, so corners snap where a line meets them
+  const v = data.view, s = scales(v);
+  const x0 = s.X(Math.min(Math.max(0, v.xmin), v.xmax)), y0 = s.Y(Math.min(Math.max(0, v.ymin), v.ymax));
+  strokes.push([[PAD, y0], [W - PAD, y0]], [[x0, H - PAD], [x0, PAD]]);
   const out = [];
   for (let a = 0; a < strokes.length; a++) for (let b = a + 1; b < strokes.length; b++) {
     const A = strokes[a], B = strokes[b];
@@ -156,7 +171,8 @@ function draw(svg, data, selected = []) {
   el(svg, 'text', { x: s.X(x0) + 8, y: PAD - 14, class: 'sg-title', 'data-axis': 'ylabel' }, v.ylabel);
   if (v.title) el(svg, 'text', { x: W / 2, y: 20, class: 'sg-title sg-heading', 'text-anchor': 'middle', 'data-axis': 'title' }, v.title);
 
-  const order = [...data.items].sort((a, b) => (a.type === 'point') - (b.type === 'point'));
+  const rank = (i) => (i.type === 'fill' ? 0 : i.type === 'point' ? 2 : 1); // areas sit under lines
+  const order = [...data.items].sort((a, b) => rank(a) - rank(b));
   for (const it of order) {
     const color = COLORS[it.color] || COLORS.ink;
     const g = el(svg, 'g', { 'data-id': it.id, class: selected.includes(it.id) ? 'sg-item sg-selected' : 'sg-item' });
@@ -169,6 +185,15 @@ function draw(svg, data, selected = []) {
       anchor = [x + 9, y - 9];
     } else if (it.type === 'text') {
       anchor = [s.X(it.x), s.Y(it.y)];
+    } else if (it.type === 'fill') {
+      const P = polyline(data, it);
+      if (!P.length) continue;
+      el(g, 'polygon', { points: P.map((p) => p.join(',')).join(' '), class: it.id === 'draft' ? 'sg-area sg-ghost' : 'sg-area', style: `fill:${color}` });
+      anchor = [0, 1].map((n) => P.reduce((sum, p) => sum + p[n], 0) / P.length);
+      if (single) endpoints(it).forEach((p, n) => {
+        const q = resolve(data, p);
+        el(g, 'circle', { cx: s.X(q.x), cy: s.Y(q.y), r: 6, class: 'sg-handle', 'data-handle': n });
+      });
     } else {
       const P = polyline(data, it);
       if (!P.length) continue;
@@ -190,7 +215,7 @@ function draw(svg, data, selected = []) {
     }
     if (it.label) {
       const x = anchor[0] + (it.dx || 0), y = anchor[1] + (it.dy || 0), rot = it.rot || 0;
-      const text = el(g, 'text', { x, y, class: 'sg-label', style: `fill:${color}`, 'data-label': '1', transform: `rotate(${rot} ${x} ${y})` });
+      const text = el(g, 'text', { x, y, class: 'sg-label', style: `fill:${color}` + (it.type === 'fill' ? ';text-anchor:middle' : ''), 'data-label': '1', transform: `rotate(${rot} ${x} ${y})` });
       String(it.label).split('\n').forEach((row, n) => el(text, 'tspan', { x, dy: n ? '1.25em' : 0 }, row || '\u00a0'));
       if (single) {
         const rad = (rot * Math.PI) / 180, hx = x + 32 * Math.sin(rad), hy = y - 32 * Math.cos(rad);
@@ -204,14 +229,15 @@ function draw(svg, data, selected = []) {
 /* ---------- editor ---------- */
 const TOOLS = [
   ['select', 'Select', 'v'], ['point', 'Point', 'p'], ['line', 'Line', 'l'], ['arrow', 'Arrow', 'a'],
-  ['curve', 'Curve', 'c'], ['pen', 'Pen', 'd'], ['text', 'Text', 't'], ['erase', 'Erase', 'e'],
+  ['curve', 'Curve', 'c'], ['fill', 'Fill', 'f'], ['pen', 'Pen', 'd'], ['text', 'Text', 't'], ['erase', 'Erase', 'e'],
 ];
 const HINTS = {
   select: 'Drag to move, Shift+click to select several, double-click to rename, Delete removes. Rotate text: drag the round handle (Shift: 15° steps) or press [ ]. 0 resets.',
   point: 'Click to mark a point, type its name, press Enter. Snaps to intersections.',
   line: 'Click the start, then the end (or drag). Clicking a point attaches the line to it.',
   arrow: 'Click the start, then the end (or drag).',
-  curve: 'Click to add bends. Press Enter or double-click to finish.',
+  curve: 'Click to add bends. Esc, Enter or double-click finishes the curve.',
+  fill: 'Click each corner of the area. Click the first corner again, double-click or press Enter to fill. Pick a colour first or after.',
   pen: 'Hold and draw freehand.',
   text: 'Click where the text should go.',
   erase: 'Click anything to delete it.',
@@ -233,7 +259,7 @@ class GraphEditor extends Modal {
     this.data = clone(data);
     this.original = serialize(data);
     this.onSave = onSave;
-    this.tool = 'point'; this.color = 'ink'; this.dashed = false; this.snap = true;
+    this.tool = 'select'; this.color = 'ink'; this.dashed = false; this.snap = true;
     this.selected = []; this.draft = null; this.drag = null; this.input = null;
     this.undoStack = []; this.redoStack = [];
   }
@@ -302,22 +328,30 @@ class GraphEditor extends Modal {
         return false;
       });
     }
+    this.scope.register(null, 'Escape', () => { this.escape(); return false; });
+    this.scope.register(null, 'Enter', (e) => {
+      if (e.shiftKey) return true; // new line
+      if (this.input) { this.commitInput(); return false; }
+      if (this.typing(e.target)) return true;
+      if (isPath(this.draft)) { this.finishPath(); return false; }
+      return true;
+    });
     this.doc = doc;
     doc.addEventListener('keydown', this.keyHandler, true);
-    this.setTool('point');
+    this.setTool('select');
     this.focusStage();
   }
 
   onClose() {
     this.commitInput();
-    if (this.draft && this.draft.type === 'curve') this.finishCurve(false);
+    if (isPath(this.draft)) this.finishPath(false);
     this.doc.removeEventListener('keydown', this.keyHandler, true);
     this.contentEl.textContent = '';
     if (!this.discard && serialize(this.data) !== this.original) this.onSave(this.data);
   }
 
   setTool(t) {
-    if (this.draft && this.draft.type === 'curve') this.finishCurve(false);
+    if (isPath(this.draft)) this.finishPath(false);
     this.tool = t; this.draft = null;
     if (t !== 'select') this.selected = [];
     this.render();
@@ -412,7 +446,7 @@ class GraphEditor extends Modal {
     // The SVG is redrawn on each click, so the browser's dblclick event is unreliable. Detect it here.
     const last = this.last;
     this.last = { t: e.timeStamp, x: e.clientX, y: e.clientY };
-    if ((this.tool === 'select' || this.tool === 'curve') && last && e.timeStamp - last.t < 400 && Math.hypot(e.clientX - last.x, e.clientY - last.y) < 6) {
+    if (['select', 'curve', 'fill'].includes(this.tool) && last && e.timeStamp - last.t < 400 && Math.hypot(e.clientX - last.x, e.clientY - last.y) < 6) {
       this.last = null;
       return this.double(e);
     }
@@ -449,8 +483,12 @@ class GraphEditor extends Modal {
       return;
     } else if (this.tool === 'pen') {
       this.draft = { type: 'pen', pts: [this.raw(e)] }; capture();
-    } else if (this.tool === 'curve') {
-      if (!this.draft) this.draft = { type: 'curve', pts: [] };
+    } else if (this.tool === 'curve' || this.tool === 'fill') {
+      if (!this.draft) this.draft = { type: this.tool, pts: [] };
+      if (this.tool === 'fill' && this.draft.pts.length > 2) {
+        const f = resolve(this.data, this.draft.pts[0]), sc = scales(this.data.view);
+        if (Math.hypot(sc.X(f.x) - sc.X(p.x), sc.Y(f.y) - sc.Y(p.y)) < 8) return this.finishPath();
+      }
       const last = this.draft.pts[this.draft.pts.length - 1];
       const s = scales(this.data.view);
       const q = last && resolve(this.data, last);
@@ -496,7 +534,7 @@ class GraphEditor extends Modal {
       else if (g.label) { it.dx = Math.round((g.orig.dx || 0) + dpx); it.dy = Math.round((g.orig.dy || 0) + dpy); }
       else if (g.handle !== null) {
         const p = this.endpoint(this.locate(e, this.item(g.id).id));
-        if (it.type === 'curve') it.pts[g.handle] = p; else it[g.handle ? 'b' : 'a'] = p;
+        if (isPath(it)) it.pts[g.handle] = p; else it[g.handle ? 'b' : 'a'] = p;
       } else if (it.type === 'point' || it.type === 'text') { const p = this.locate(e, it.id); it.x = p.x; it.y = p.y; }
       else if (it.type === 'pen') it.pts = g.orig.pts.map((q) => [+(q[0] + dx).toFixed(3), +(q[1] + dy).toFixed(3)]);
       else {
@@ -507,7 +545,7 @@ class GraphEditor extends Modal {
     }
     if (!d) return;
     if (d.type === 'pen') d.pts.push(this.raw(e));
-    else if (d.type === 'curve') d.hover = this.endpoint(this.locate(e));
+    else if (isPath(d)) d.hover = this.endpoint(this.locate(e));
     else d.b = this.endpoint(this.locate(e));
     this.render();
   }
@@ -539,15 +577,15 @@ class GraphEditor extends Modal {
     this.render(); this.rename(it.id);
   }
 
-  finishCurve(ask = true) {
+  finishPath(ask = true) {
     const d = this.draft; this.draft = null;
-    if (!d || d.pts.length < 2) return this.render();
-    const it = this.add({ type: 'curve', pts: d.pts, label: '' });
+    if (!d || d.pts.length < (d.type === 'fill' ? 3 : 2)) return this.render();
+    const it = this.add({ type: d.type, pts: d.pts, label: '' });
     this.render(); if (ask) this.rename(it.id);
   }
 
   double(e) {
-    if (this.tool === 'curve') return this.finishCurve();
+    if (this.tool === 'curve' || this.tool === 'fill') return this.finishPath();
     if (this.tool !== 'select') return;
     const hit = this.doc.elementFromPoint(e.clientX, e.clientY);
     const axis = hit && hit.getAttribute('data-axis');
@@ -580,6 +618,12 @@ class GraphEditor extends Modal {
     i.className = 'sg-name'; i.value = value; i.placeholder = 'Enter: done. Shift+Enter: new line';
     const grow = () => { i.rows = i.value.split('\n').length; };
     grow(); i.addEventListener('input', grow);
+    let shift = false;
+    const finish = (e) => { e.preventDefault(); e.stopPropagation(); if (this.input && this.input.i === i) this.commitInput(); };
+    i.addEventListener('keydown', (e) => { shift = e.shiftKey; if (e.key === 'Enter' && !e.shiftKey) finish(e); });
+    // some keyboards report Enter only as a line break, so catch that too
+    i.addEventListener('beforeinput', (e) => { if (!shift && (e.inputType === 'insertLineBreak' || e.inputType === 'insertParagraph')) finish(e); });
+    i.addEventListener('keyup', () => { shift = false; });
     i.style.left = Math.min(78, Math.max(0, (x / W) * 100)) + '%';
     i.style.top = Math.min(92, Math.max(0, ((y - 18) / H) * 100)) + '%';
     this.stage.appendChild(i);
@@ -604,10 +648,19 @@ class GraphEditor extends Modal {
     this.focusStage(); // the cursor leaves the box and shortcuts work again
   }
 
+  /* Esc: end the shape being drawn (staying in the tool), then clear selection, then Select mode, then close. */
+  escape() {
+    if (this.input) return this.commitInput(false);
+    if (isPath(this.draft)) return this.finishPath(false);
+    if (this.draft || this.selected.length) { this.draft = null; this.drag = null; this.selected = []; return this.render(); }
+    if (this.tool !== 'select') return this.setTool('select');
+    this.close();
+  }
+
   key(e) {
     const stop = () => { e.preventDefault(); e.stopPropagation(); };
     if (this.input) {
-      if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { stop(); this.commitInput(); }
+      if (e.key === 'Enter' && !e.shiftKey) { stop(); this.commitInput(); }
       else if (e.key === 'Escape') { stop(); this.commitInput(false); }
       return;
     }
@@ -619,12 +672,11 @@ class GraphEditor extends Modal {
     if (mod || e.altKey) return;
     if (e.key === 'Escape') {
       stop();
-      if (this.draft || this.selected.length) { this.draft = null; this.selected = []; return this.render(); }
-      return this.close();
+      return this.escape();
     }
     if (e.key === 'Enter' || e.key === 'F2') {
       stop();
-      if (this.draft && this.draft.type === 'curve') return this.finishCurve();
+      if (isPath(this.draft)) return this.finishPath();
       if (this.selected.length === 1) this.rename(this.selected[0]);
       return;
     }
@@ -644,7 +696,7 @@ class GraphEditor extends Modal {
     const d = this.draft;
     if (d) {
       const ghost = Object.assign({}, d, { id: 'draft', color: this.color, dashed: this.dashed });
-      if (d.type === 'curve' && d.hover) ghost.pts = [...d.pts, d.hover];
+      if (isPath(d) && d.hover) ghost.pts = [...d.pts, d.hover];
       data = Object.assign({}, this.data, { items: [...this.data.items, ghost] });
     }
     draw(this.svg, data, this.selected);
@@ -712,13 +764,13 @@ class SketchGraphPlugin extends Plugin {
   }
 
   /* A graph typed into a text card on an open canvas. */
-  writeOpenCard(data) {
+  writeOpenCard(data, change = replaceBlock) {
     for (const leaf of this.app.workspace.getLeavesOfType('canvas')) {
       const canvas = leaf.view && leaf.view.canvas;
       if (!canvas || !canvas.nodes) continue;
       for (const node of canvas.nodes.values()) {
         if (typeof node.text !== 'string' || !node.text.includes(`"${data.id}"`)) continue;
-        const next = replaceBlock(node.text, data);
+        const next = change(node.text, data);
         if (next === null) continue;
         node.setText(next);
         canvas.requestSave();
@@ -760,6 +812,24 @@ class SketchGraphPlugin extends Plugin {
     if (!ok) { await copyGraph(data); new Notice('Could not duplicate in place, so paste the copy where you want it.', 8000); }
   }
 
+  async deleteGraph(data, path, line) {
+    const file = path ? this.app.vault.getAbstractFileByPath(path) : null;
+    let ok = false;
+    try {
+      if (file instanceof TFile && file.extension === 'md') {
+        await this.app.vault.process(file, (text) => {
+          const next = removeBlock(text, data, line);
+          ok = next !== null;
+          return ok ? next : text;
+        });
+      }
+      if (!ok) ok = this.writeOpenCard(data, removeBlock);
+    } catch (e) {
+      console.error('Sketch Graph: delete failed', e);
+    }
+    if (!ok) new Notice('Sketch Graph could not find this block. Delete it in editing view instead.', 8000);
+  }
+
   rescue(data) {
     navigator.clipboard.writeText(block(data));
     new Notice('Sketch Graph could not find the original block. The updated graph is on your clipboard, paste it over the old one.', 10000);
@@ -775,7 +845,17 @@ class SketchGraphPlugin extends Plugin {
     actions.className = 'sg-actions';
     host.appendChild(actions);
     const make = (cls, text) => { const b = doc.createElement('button'); b.type = 'button'; b.className = cls; b.textContent = text; actions.appendChild(b); return b; };
-    const copy = make('sg-copybtn', 'Copy'), dup = make('sg-dupbtn', 'Duplicate'), edit = make('sg-editbtn', 'Edit graph');
+    const copy = make('sg-copybtn', 'Copy'), dup = make('sg-dupbtn', 'Duplicate'), del = make('sg-delbtn', 'Delete'), edit = make('sg-editbtn', 'Edit graph');
+    let armed = null;
+    const disarm = () => { clearTimeout(armed); armed = null; del.textContent = 'Delete'; del.classList.remove('sg-armed'); };
+    del.addEventListener('click', (e) => {
+      e.preventDefault(); e.stopPropagation();
+      // a second click confirms, so a stray click never removes a graph
+      if (!armed) { del.textContent = 'Confirm delete'; del.classList.add('sg-armed'); armed = setTimeout(disarm, 3000); return; }
+      disarm();
+      const info = ctx.getSectionInfo(host);
+      this.deleteGraph(data, ctx.sourcePath, info ? info.lineStart : undefined);
+    });
     const frame = doc.createElement('div');
     frame.className = 'sg-frame';
     host.appendChild(frame);
@@ -834,4 +914,4 @@ class SketchGraphPlugin extends Plugin {
 }
 
 module.exports = SketchGraphPlugin;
-module.exports.internals = { GraphEditor, duplicateBlock, replaceBlock, parse, serialize, block, blank };
+module.exports.internals = { GraphEditor, removeBlock, duplicateBlock, replaceBlock, parse, serialize, block, blank };

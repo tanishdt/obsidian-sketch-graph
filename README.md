@@ -31,6 +31,7 @@ For Canvas, add that note to the canvas (click the card first, then press Edit g
 | L | Line | Click start and end, or drag |
 | A | Arrow | Same as line |
 | C | Curve | Click each bend, Enter or double-click to finish |
+| F | Fill | Click each corner of an area, then click the first corner again or press Enter |
 | D | Pen | Freehand |
 | T | Text | Click and type |
 | V | Select | Drag to move, double-click to rename, drag labels to reposition |
@@ -41,6 +42,8 @@ For Canvas, add that note to the canvas (click the card first, then press Edit g
 - While typing, Enter finishes and Shift+Enter starts a new line.
 - **Copy** on a graph copies it so you can paste it into any note. **Duplicate** adds a copy right below it.
 - To resize a graph in a note, drag the triangle at its bottom-right corner. Double-click it to return to full width.
+- The editor opens in Select mode. Esc ends the shape you are drawing (you stay in that tool); press again for Select mode, and again to close.
+- **Delete** on a graph removes it from the note after a second click to confirm.
 - G toggles snapping (points, line intersections, half grid steps).
 - Lines that start or end on a point stay attached when you move it.
 - Ctrl/Cmd+Z undo, Ctrl/Cmd+Shift+Z redo, Delete removes the selection.
