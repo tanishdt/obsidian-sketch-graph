@@ -27,8 +27,8 @@ function serialize(d) {
 
 const block = (d) => '```' + LANG + '\n' + serialize(d) + '\n```';
 
-/* Replace the sketchgraph block with this id inside markdown text. Returns null if not found. */
-function replaceBlock(text, data, lineHint) {
+/* Find the sketchgraph block for this graph inside markdown text. Returns null if not found. */
+function findBlock(text, data, lineHint) {
   const lines = text.split('\n');
   const found = [];
   for (let i = 0; i < lines.length; i++) {
@@ -46,9 +46,28 @@ function replaceBlock(text, data, lineHint) {
   const same = found.filter((f) => f.id === data.id);
   const pool = same.length ? same : found.filter((f) => f.empty);
   const hit = pool.find((f) => f.i === lineHint) || pool[0];
-  if (!hit) return null;
+  return hit ? { lines, hit } : null;
+}
+
+function replaceBlock(text, data, lineHint) {
+  const f = findBlock(text, data, lineHint);
+  if (!f) return null;
+  const { lines, hit } = f;
   const body = serialize(data).split('\n').map((l) => hit.prefix + l);
   lines.splice(hit.i + 1, hit.j - hit.i - 1, ...body);
+  return lines.join('\n');
+}
+
+/* A copy gets its own id so that saving one graph never touches the other. */
+const copyOf = (data) => Object.assign(clone(data), { id: uid() });
+
+/* Insert a copy of the graph right below the original. Returns null if not found. */
+function duplicateBlock(text, data, lineHint) {
+  const f = findBlock(text, data, lineHint);
+  if (!f) return null;
+  const { lines, hit } = f;
+  const added = ['', ...block(copyOf(data)).split('\n')].map((l) => hit.prefix + l);
+  lines.splice(hit.j + 1, 0, ...added);
   return lines.join('\n');
 }
 
@@ -171,7 +190,8 @@ function draw(svg, data, selected = []) {
     }
     if (it.label) {
       const x = anchor[0] + (it.dx || 0), y = anchor[1] + (it.dy || 0), rot = it.rot || 0;
-      el(g, 'text', { x, y, class: 'sg-label', style: `fill:${color}`, 'data-label': '1', transform: `rotate(${rot} ${x} ${y})` }, it.label);
+      const text = el(g, 'text', { x, y, class: 'sg-label', style: `fill:${color}`, 'data-label': '1', transform: `rotate(${rot} ${x} ${y})` });
+      String(it.label).split('\n').forEach((row, n) => el(text, 'tspan', { x, dy: n ? '1.25em' : 0 }, row || '\u00a0'));
       if (single) {
         const rad = (rot * Math.PI) / 180, hx = x + 32 * Math.sin(rad), hy = y - 32 * Math.cos(rad);
         el(g, 'line', { x1: x, y1: y, x2: hx, y2: hy, class: 'sg-stem' });
@@ -197,6 +217,15 @@ const HINTS = {
   erase: 'Click anything to delete it.',
 };
 
+async function copyGraph(data) {
+  try {
+    await navigator.clipboard.writeText(block(copyOf(data)));
+    new Notice('Graph copied. Paste it into any note.');
+  } catch (e) {
+    new Notice('Sketch Graph could not write to the clipboard.');
+  }
+}
+
 class GraphEditor extends Modal {
   constructor(app, data, onSave) {
     super(app);
@@ -214,7 +243,7 @@ class GraphEditor extends Modal {
     const root = this.contentEl, doc = root.ownerDocument;
     root.textContent = '';
     const h = (parent, tag, cls, text) => { const n = doc.createElement(tag); if (cls) n.className = cls; if (text) n.textContent = text; parent.appendChild(n); return n; };
-    const button = (parent, text, fn, title) => { const b = h(parent, 'button', '', text); b.type = 'button'; if (title) b.title = title; b.addEventListener('click', () => { this.commitInput(); fn(b); b.blur(); }); return b; };
+    const button = (parent, text, fn, title) => { const b = h(parent, 'button', '', text); b.type = 'button'; if (title) b.title = title; b.addEventListener('click', () => { this.commitInput(); fn(b); this.focusStage(); }); return b; };
 
     const bar = h(root, 'div', 'sg-bar');
     this.toolButtons = {};
@@ -251,6 +280,7 @@ class GraphEditor extends Modal {
     this.svg = el(this.stage, 'svg', { class: 'sg-svg sg-edit' });
     const foot = h(root, 'div', 'sg-bar sg-foot');
     this.status = h(foot, 'span', 'sg-status');
+    button(foot, 'Copy graph', () => copyGraph(this.data), 'Copy the whole graph, then paste it into any note');
     button(foot, 'Discard', () => { this.discard = true; this.close(); });
     button(foot, 'Save', () => this.close()).classList.add('mod-cta');
 
@@ -261,13 +291,21 @@ class GraphEditor extends Modal {
     this.keyHandler = (e) => this.key(e);
     // Obsidian delivers keys through the modal's scope, so Delete is registered there too
     for (const name of ['Delete', 'Backspace']) this.scope.register(null, name, (e) => {
-      if (this.input || (e.target && e.target.tagName === 'INPUT')) return true;
+      if (this.input || this.typing(e.target)) return true;
       this.remove(...this.selected);
       return false;
     });
+    for (const [mods, name, action] of [[['Mod'], 'z', 'undo'], [['Mod', 'Shift'], 'z', 'redo'], [['Mod'], 'y', 'redo']]) {
+      this.scope.register(mods, name, (e) => {
+        if (this.input || this.typing(e.target)) return true; // normal text undo while typing
+        this[action]();
+        return false;
+      });
+    }
     this.doc = doc;
     doc.addEventListener('keydown', this.keyHandler, true);
     this.setTool('point');
+    this.focusStage();
   }
 
   onClose() {
@@ -398,7 +436,7 @@ class GraphEditor extends Modal {
         if (!this.selected.includes(id)) this.selected = [id];
         const it = this.item(id), group = this.selected.length > 1;
         this.color = it.color || 'ink'; this.dashed = !!it.dashed;
-        this.drag = { id, pivot, group, start: this.pixel(e), before: clone(this.data), orig: clone(it), handle: handle === null ? null : +handle, label: !group && e.target.hasAttribute('data-label') && it.type !== 'text' };
+        this.drag = { id, pivot, group, start: this.pixel(e), before: clone(this.data), orig: clone(it), handle: handle === null ? null : +handle, label: !group && !!e.target.closest('[data-label]') && it.type !== 'text' };
         capture();
       }
     } else if (this.tool === 'point') {
@@ -538,8 +576,10 @@ class GraphEditor extends Modal {
 
   prompt(x, y, value, done, cancel) {
     this.commitInput();
-    const i = this.doc.createElement('input');
-    i.type = 'text'; i.className = 'sg-name'; i.value = value; i.placeholder = 'Name, then Enter';
+    const i = this.doc.createElement('textarea');
+    i.className = 'sg-name'; i.value = value; i.placeholder = 'Enter: done. Shift+Enter: new line';
+    const grow = () => { i.rows = i.value.split('\n').length; };
+    grow(); i.addEventListener('input', grow);
     i.style.left = Math.min(78, Math.max(0, (x / W) * 100)) + '%';
     i.style.top = Math.min(92, Math.max(0, ((y - 18) / H) * 100)) + '%';
     this.stage.appendChild(i);
@@ -550,6 +590,10 @@ class GraphEditor extends Modal {
     setTimeout(() => { if (this.input && this.input.i === i) i.focus(); }, 0);
   }
 
+  focusStage() { if (this.stage) this.stage.focus({ preventScroll: true }); }
+
+  typing(target) { return !!target && (target.tagName === 'TEXTAREA' || (target.tagName === 'INPUT' && target.type !== 'checkbox')); }
+
   commitInput(save = true) {
     const p = this.input;
     if (!p) return;
@@ -557,16 +601,17 @@ class GraphEditor extends Modal {
     const text = p.i.value.trim();
     p.i.remove();
     if (save) p.done(text); else if (p.cancel) p.cancel();
+    this.focusStage(); // the cursor leaves the box and shortcuts work again
   }
 
   key(e) {
     const stop = () => { e.preventDefault(); e.stopPropagation(); };
     if (this.input) {
-      if (e.key === 'Enter' && !e.isComposing) { stop(); this.commitInput(); }
+      if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { stop(); this.commitInput(); }
       else if (e.key === 'Escape') { stop(); this.commitInput(false); }
       return;
     }
-    if (e.target && e.target.tagName === 'INPUT') return;
+    if (this.typing(e.target)) return;
     const k = e.key.toLowerCase(), mod = e.ctrlKey || e.metaKey;
     if (mod && k === 'z') { stop(); return e.shiftKey ? this.redo() : this.undo(); }
     if (mod && k === 'y') { stop(); return this.redo(); }
@@ -698,6 +743,23 @@ class SketchGraphPlugin extends Plugin {
     return ok;
   }
 
+  async duplicate(data, path, line) {
+    const file = path ? this.app.vault.getAbstractFileByPath(path) : null;
+    let ok = false;
+    try {
+      if (file instanceof TFile && file.extension === 'md') {
+        await this.app.vault.process(file, (text) => {
+          const next = duplicateBlock(text, data, line);
+          ok = next !== null;
+          return ok ? next : text;
+        });
+      }
+    } catch (e) {
+      console.error('Sketch Graph: duplicate failed', e);
+    }
+    if (!ok) { await copyGraph(data); new Notice('Could not duplicate in place, so paste the copy where you want it.', 8000); }
+  }
+
   rescue(data) {
     navigator.clipboard.writeText(block(data));
     new Notice('Sketch Graph could not find the original block. The updated graph is on your clipboard, paste it over the old one.', 10000);
@@ -709,9 +771,11 @@ class SketchGraphPlugin extends Plugin {
     try { data = parse(source); }
     catch (e) { host.textContent = 'Sketch Graph: this block has invalid data (' + e.message + ')'; return; }
     const doc = host.ownerDocument;
-    const edit = doc.createElement('button');
-    edit.type = 'button'; edit.className = 'sg-editbtn'; edit.textContent = 'Edit graph';
-    host.appendChild(edit);
+    const actions = doc.createElement('div');
+    actions.className = 'sg-actions';
+    host.appendChild(actions);
+    const make = (cls, text) => { const b = doc.createElement('button'); b.type = 'button'; b.className = cls; b.textContent = text; actions.appendChild(b); return b; };
+    const copy = make('sg-copybtn', 'Copy'), dup = make('sg-dupbtn', 'Duplicate'), edit = make('sg-editbtn', 'Edit graph');
     const svg = el(host, 'svg', { class: 'sg-svg' });
     draw(svg, data);
     const open = (e) => {
@@ -721,11 +785,17 @@ class SketchGraphPlugin extends Plugin {
       new GraphEditor(this.app, data, (d) => { data = d; draw(svg, d); this.save(d, path, line); }).open();
     };
     // keep Live Preview and embeds from treating these as drag or "edit source" clicks
-    for (const type of ['pointerdown', 'mousedown', 'touchstart']) edit.addEventListener(type, (e) => e.stopPropagation());
+    for (const type of ['pointerdown', 'mousedown', 'touchstart', 'dblclick']) actions.addEventListener(type, (e) => e.stopPropagation());
     edit.addEventListener('click', open);
+    copy.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); copyGraph(data); });
+    dup.addEventListener('click', (e) => {
+      e.preventDefault(); e.stopPropagation();
+      const info = ctx.getSectionInfo(host);
+      this.duplicate(data, ctx.sourcePath, info ? info.lineStart : undefined);
+    });
     svg.addEventListener('dblclick', open);
   }
 }
 
 module.exports = SketchGraphPlugin;
-module.exports.internals = { GraphEditor, replaceBlock, parse, serialize, block, blank };
+module.exports.internals = { GraphEditor, duplicateBlock, replaceBlock, parse, serialize, block, blank };
