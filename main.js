@@ -776,8 +776,44 @@ class SketchGraphPlugin extends Plugin {
     host.appendChild(actions);
     const make = (cls, text) => { const b = doc.createElement('button'); b.type = 'button'; b.className = cls; b.textContent = text; actions.appendChild(b); return b; };
     const copy = make('sg-copybtn', 'Copy'), dup = make('sg-dupbtn', 'Duplicate'), edit = make('sg-editbtn', 'Edit graph');
-    const svg = el(host, 'svg', { class: 'sg-svg' });
+    const frame = doc.createElement('div');
+    frame.className = 'sg-frame';
+    host.appendChild(frame);
+    const svg = el(frame, 'svg', { class: 'sg-svg' });
     draw(svg, data);
+    const grip = doc.createElement('div');
+    grip.className = 'sg-resize'; grip.title = 'Drag to resize. Double-click for full width.';
+    frame.appendChild(grip);
+    const fit = (w) => { frame.style.width = w ? w + 'px' : ''; };
+    fit(data.view.width);
+    const keep = (width) => {
+      if (width === data.view.width) return;
+      const view = Object.assign({}, data.view, { width });
+      if (!width) delete view.width;
+      data = Object.assign({}, data, { view });
+      fit(width);
+      const info = ctx.getSectionInfo(host);
+      this.save(data, ctx.sourcePath, info ? info.lineStart : undefined);
+    };
+    let sizing = null;
+    grip.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0) return;
+      e.preventDefault(); e.stopPropagation();
+      // offsetWidth ignores zoom (as on Canvas), so compare it with the on-screen width
+      const w = frame.offsetWidth, zoom = frame.getBoundingClientRect().width / w || 1;
+      sizing = { x: e.clientX, w, zoom, max: host.clientWidth || w, now: null };
+      try { grip.setPointerCapture(e.pointerId); } catch (x) { /* not supported */ }
+    });
+    grip.addEventListener('pointermove', (e) => {
+      if (!sizing) return;
+      const w = sizing.w + (e.clientX - sizing.x) / sizing.zoom;
+      sizing.now = Math.round(Math.max(Math.min(220, sizing.max), Math.min(sizing.max, w)));
+      fit(sizing.now);
+    });
+    grip.addEventListener('pointerup', () => { const g = sizing; sizing = null; if (g && g.now !== null) keep(g.now); });
+    grip.addEventListener('pointercancel', () => { sizing = null; fit(data.view.width); });
+    grip.addEventListener('dblclick', (e) => { e.preventDefault(); keep(undefined); });
+    for (const type of ['mousedown', 'touchstart', 'click', 'dblclick']) grip.addEventListener(type, (e) => e.stopPropagation());
     const open = (e) => {
       e.preventDefault(); e.stopPropagation();
       const info = ctx.getSectionInfo(host);

@@ -40,6 +40,7 @@ For Canvas, add that note to the canvas (click the card first, then press Edit g
 - In Select mode, Shift+click selects several items. Drag, recolour, rotate or Delete them together. Ctrl/Cmd+A selects all.
 - While typing, Enter finishes and Shift+Enter starts a new line.
 - **Copy** on a graph copies it so you can paste it into any note. **Duplicate** adds a copy right below it.
+- To resize a graph in a note, drag the triangle at its bottom-right corner. Double-click it to return to full width.
 - G toggles snapping (points, line intersections, half grid steps).
 - Lines that start or end on a point stay attached when you move it.
 - Ctrl/Cmd+Z undo, Ctrl/Cmd+Shift+Z redo, Delete removes the selection.
