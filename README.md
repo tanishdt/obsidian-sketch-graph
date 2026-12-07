@@ -52,3 +52,6 @@ For Canvas, add that note to the canvas (click the card first, then press Edit g
 
 ## Storage
 Each graph is plain text in a `sketchgraph` code block, so it syncs and versions like any note.
+
+## Author
+Tanish Vijayvargiya, [tanish.digital](https://tanish.digital)
