@@ -55,3 +55,7 @@ Each graph is plain text in a `sketchgraph` code block, so it syncs and versions
 
 ## Author
 Tanish Vijayvargiya, [tanish.digital](https://tanish.digital)
+
+## Usage guide
+
+[Draw and label graphs](https://tools.tanish.digital/blog/obsidian/obsidian-sketch-graph/draw-and-label-graphs/). Walks through building and labeling a graph in a note.
