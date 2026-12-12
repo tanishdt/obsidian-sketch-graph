@@ -37,6 +37,9 @@ For Canvas, add that note to the canvas (click the card first, then press Edit g
 | V | Select | Drag to move, double-click to rename, drag labels to reposition |
 | E | Erase | Click to delete |
 
+**Add a shape:** Open **Shapes** in the drawing toolbar and choose Circle, Square, Rectangle, Ellipse, Triangle, or Diamond. Drag out the shape, or tap/click two opposite corners. Circles and squares lock equal width and height when drawn or resized. Shapes are anchored in graph coordinates, so later axis scale changes can stretch them.
+
+- In **Select** mode, click a shape’s outline and drag to move it. Drag a corner handle to resize it, or double-click the outline to add a label. Shapes use the existing colour, dashed outline, Undo, and Erase controls.
 - Rotate any text or label to any angle: in Select mode click it, then drag the round handle (hold Shift for 15° steps), or press `[` / `]` (15°, with Shift 1°). `0` resets.
 - In Select mode, Shift+click selects several items. Drag, recolour, rotate or Delete them together. Ctrl/Cmd+A selects all.
 - While typing, Enter finishes and Shift+Enter starts a new line.

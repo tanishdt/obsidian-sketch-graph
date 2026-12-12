@@ -23,7 +23,7 @@
 .sg-handle { fill: var(--background-primary, #fff); stroke: var(--interactive-accent, #7c3aed); stroke-width: 2; cursor: move; }
 .sg-modal { width: min(960px, 96vw); max-height: 96vh; }
 .sg-bar, .sg-panel { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 8px; }
-.sg-bar button.sg-on { background: var(--interactive-accent, #7c3aed); color: var(--text-on-accent, #fff); }
+.sg-bar button.sg-on, .sg-shapes.sg-on { background: var(--interactive-accent, #7c3aed); color: var(--text-on-accent, #fff); }
 .sg-bar button.sg-swatch { width: 24px; height: 24px; padding: 0; border-radius: 50%; }
 .sg-bar button.sg-swatch.sg-on { outline: 2px solid var(--interactive-accent, #7c3aed); outline-offset: 2px; }
 .sg-panel[hidden] { display: none; }
@@ -38,3 +38,6 @@
 .sg-status { flex: 1; font-size: 12px; color: var(--text-muted, #666); }
 .sg-stem { stroke: var(--interactive-accent, #7c3aed); stroke-width: 1; stroke-dasharray: 3 3; }
 .sg-handle.sg-rotate { cursor: grab; }
+
+.sg-shape-ghost { opacity: .65; pointer-events: none; }
+.sg-shape-handle { cursor: crosshair; }

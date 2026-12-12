@@ -100,8 +100,32 @@ function resolve(data, p) {
   return p;
 }
 
+const SHAPES = [
+  ['circle', 'Circle', 'o'], ['square', 'Square', 'q'], ['rectangle', 'Rectangle', 'r'],
+  ['ellipse', 'Ellipse', 'u'], ['triangle', 'Triangle', 'i'], ['diamond', 'Diamond', 'm'],
+];
+const isShape = (it) => !!it && SHAPES.some(([type]) => type === it.type);
+const shapePoint = ({ x, y }) => ({ x, y }); // Snaps when placed, without attaching to a different object.
+
+function shapeCorner(view, type, a, b) {
+  if (type !== 'circle' && type !== 'square') return shapePoint(b);
+  const s = scales(view), x = s.X(a.x), y = s.Y(a.y);
+  const dx = s.X(b.x) - x, dy = s.Y(b.y) - y;
+  const signX = dx < 0 || (dx === 0 && x >= W - PAD) ? -1 : 1;
+  const signY = dy < 0 || (dy === 0 && y >= H - PAD) ? -1 : 1;
+  const roomX = signX < 0 ? x - PAD : W - PAD - x;
+  const roomY = signY < 0 ? y - PAD : H - PAD - y;
+  const size = Math.max(0, Math.min(Math.max(Math.abs(dx), Math.abs(dy)), roomX, roomY));
+  return { x: s.ix(x + signX * size), y: s.iy(y + signY * size) };
+}
+
+function shapeBounds(s, a, b) {
+  const ax = s.X(a.x), ay = s.Y(a.y), bx = s.X(b.x), by = s.Y(b.y);
+  return { x: Math.min(ax, bx), y: Math.min(ay, by), w: Math.abs(ax - bx), h: Math.abs(ay - by) };
+}
+
 const isPath = (it) => !!it && (it.type === 'curve' || it.type === 'fill');
-const endpoints = (it) => (isPath(it) ? it.pts : it.type === 'line' || it.type === 'arrow' ? [it.a, it.b] : []);
+const endpoints = (it) => (isPath(it) ? it.pts : it.type === 'line' || it.type === 'arrow' || isShape(it) ? [it.a, it.b] : []);
 
 /* Screen-space polyline for any stroke (curves are Catmull-Rom splines). */
 function polyline(data, it) {
@@ -185,6 +209,25 @@ function draw(svg, data, selected = []) {
       anchor = [x + 9, y - 9];
     } else if (it.type === 'text') {
       anchor = [s.X(it.x), s.Y(it.y)];
+    } else if (isShape(it)) {
+      if (!it.a || !it.b || ![it.a.x, it.a.y, it.b.x, it.b.y].every(Number.isFinite)) continue;
+      const { x, y, w, h } = shapeBounds(s, it.a, it.b);
+      const cx = x + w / 2, cy = y + h / 2;
+      let tag = 'rect', attrs = { x, y, width: w, height: h };
+      if (it.type === 'circle' || it.type === 'ellipse') {
+        tag = 'ellipse'; attrs = { cx, cy, rx: w / 2, ry: h / 2 };
+      } else if (it.type === 'triangle' || it.type === 'diamond') {
+        tag = 'polygon';
+        attrs = { points: it.type === 'triangle'
+          ? `${cx},${y} ${x + w},${y + h} ${x},${y + h}`
+          : `${cx},${y} ${x + w},${cy} ${cx},${y + h} ${x},${cy}` };
+      }
+      if (it.id !== 'draft') el(g, tag, { ...attrs, class: 'sg-hit' });
+      el(g, tag, { ...attrs, class: it.id === 'draft' ? 'sg-stroke sg-shape-ghost' : 'sg-stroke', style: `stroke:${color}` + (it.dashed ? ';stroke-dasharray:7 6' : '') });
+      anchor = [cx, cy];
+      if (single) endpoints(it).forEach((p, n) => {
+        el(g, 'circle', { cx: s.X(p.x), cy: s.Y(p.y), r: 6, class: 'sg-handle sg-shape-handle', 'data-handle': n });
+      });
     } else if (it.type === 'fill') {
       const P = polyline(data, it);
       if (!P.length) continue;
@@ -215,7 +258,7 @@ function draw(svg, data, selected = []) {
     }
     if (it.label) {
       const x = anchor[0] + (it.dx || 0), y = anchor[1] + (it.dy || 0), rot = it.rot || 0;
-      const text = el(g, 'text', { x, y, class: 'sg-label', style: `fill:${color}` + (it.type === 'fill' ? ';text-anchor:middle' : ''), 'data-label': '1', transform: `rotate(${rot} ${x} ${y})` });
+      const text = el(g, 'text', { x, y, class: 'sg-label', style: `fill:${color}` + (it.type === 'fill' || isShape(it) ? ';text-anchor:middle' : ''), 'data-label': '1', transform: `rotate(${rot} ${x} ${y})` });
       String(it.label).split('\n').forEach((row, n) => el(text, 'tspan', { x, dy: n ? '1.25em' : 0 }, row || '\u00a0'));
       if (single) {
         const rad = (rot * Math.PI) / 180, hx = x + 32 * Math.sin(rad), hy = y - 32 * Math.cos(rad);
@@ -241,6 +284,7 @@ const HINTS = {
   pen: 'Hold and draw freehand.',
   text: 'Click where the text should go.',
   erase: 'Click anything to delete it.',
+  ...Object.fromEntries(SHAPES.map(([id, name]) => [id, `${name}: drag across the graph or click two opposite corners. Select its outline to move or resize it.`])),
 };
 
 async function copyGraph(data) {
@@ -274,6 +318,16 @@ class GraphEditor extends Modal {
     const bar = h(root, 'div', 'sg-bar');
     this.toolButtons = {};
     for (const [id, name, key] of TOOLS) this.toolButtons[id] = button(bar, name, () => this.setTool(id), `Shortcut: ${key.toUpperCase()}`);
+
+    this.shapeMenu = h(bar, 'select', 'sg-shapes');
+    this.shapeMenu.setAttribute('aria-label', 'Shape tool');
+    h(this.shapeMenu, 'option', '', 'Shapes').value = '';
+    for (const [id, name, key] of SHAPES) h(this.shapeMenu, 'option', '', `${name} (${key.toUpperCase()})`).value = id;
+    this.shapeMenu.addEventListener('change', () => {
+      this.commitInput();
+      this.setTool(this.shapeMenu.value || 'select');
+      this.focusStage();
+    });
 
     const bar2 = h(root, 'div', 'sg-bar');
     this.swatches = {};
@@ -313,7 +367,12 @@ class GraphEditor extends Modal {
     this.svg.addEventListener('pointerdown', (e) => this.down(e));
     this.svg.addEventListener('pointermove', (e) => this.move(e));
     this.svg.addEventListener('pointerup', (e) => this.up(e));
-    this.svg.addEventListener('pointercancel', () => { this.drag = null; });
+    this.svg.addEventListener('pointercancel', () => {
+      if (this.drag && isShape(this.item(this.drag.id))) this.data = this.drag.before;
+      this.drag = null;
+      if (isShape(this.draft)) this.draft = null;
+      this.render();
+    });
     this.keyHandler = (e) => this.key(e);
     // Obsidian delivers keys through the modal's scope, so Delete is registered there too
     for (const name of ['Delete', 'Backspace']) this.scope.register(null, name, (e) => {
@@ -493,6 +552,13 @@ class GraphEditor extends Modal {
       const s = scales(this.data.view);
       const q = last && resolve(this.data, last);
       if (!q || Math.hypot(s.X(q.x) - s.X(p.x), s.Y(q.y) - s.Y(p.y)) > 6) this.draft.pts.push(this.endpoint(p));
+    } else if (isShape({ type: this.tool })) {
+      if (this.draft) {
+        this.draft.b = shapeCorner(this.data.view, this.tool, this.draft.a, p);
+        return this.finishShape();
+      }
+      this.draft = { type: this.tool, a: shapePoint(p), b: shapePoint(p), start: this.pixel(e), pointer: e.pointerId };
+      capture();
     } else if (!this.draft) {
       this.draft = { type: this.tool, a: this.endpoint(p), b: this.endpoint(p), start: this.pixel(e) }; capture();
     } else {
@@ -533,8 +599,14 @@ class GraphEditor extends Modal {
       }
       else if (g.label) { it.dx = Math.round((g.orig.dx || 0) + dpx); it.dy = Math.round((g.orig.dy || 0) + dpy); }
       else if (g.handle !== null) {
-        const p = this.endpoint(this.locate(e, this.item(g.id).id));
-        if (isPath(it)) it.pts[g.handle] = p; else it[g.handle ? 'b' : 'a'] = p;
+        const p = this.locate(e, it.id);
+        if (isShape(it)) {
+          const origin = it[g.handle ? 'a' : 'b'];
+          const corner = shapeCorner(this.data.view, it.type, origin, p);
+          const bounds = shapeBounds(s, origin, corner);
+          if (bounds.w >= 4 && bounds.h >= 4) it[g.handle ? 'b' : 'a'] = corner;
+        } else if (isPath(it)) it.pts[g.handle] = this.endpoint(p);
+        else it[g.handle ? 'b' : 'a'] = this.endpoint(p);
       } else if (it.type === 'point' || it.type === 'text') { const p = this.locate(e, it.id); it.x = p.x; it.y = p.y; }
       else if (it.type === 'pen') it.pts = g.orig.pts.map((q) => [+(q[0] + dx).toFixed(3), +(q[1] + dy).toFixed(3)]);
       else {
@@ -546,7 +618,10 @@ class GraphEditor extends Modal {
     if (!d) return;
     if (d.type === 'pen') d.pts.push(this.raw(e));
     else if (isPath(d)) d.hover = this.endpoint(this.locate(e));
-    else d.b = this.endpoint(this.locate(e));
+    else if (isShape(d)) {
+      if (d.pointer !== null && d.pointer !== e.pointerId) return;
+      d.b = shapeCorner(this.data.view, d.type, d.a, this.locate(e));
+    } else d.b = this.endpoint(this.locate(e));
     this.render();
   }
 
@@ -563,10 +638,26 @@ class GraphEditor extends Modal {
       this.draft = null;
       if (d.pts.length > 1) this.add({ type: 'pen', pts: d.pts, label: '' });
       this.render();
+    } else if (isShape(d)) {
+      if (d.pointer !== e.pointerId) return;
+      d.pointer = null;
+      const [px, py] = this.pixel(e);
+      if (Math.hypot(px - d.start[0], py - d.start[1]) > 8) {
+        d.b = shapeCorner(this.data.view, d.type, d.a, this.locate(e));
+        this.finishShape();
+      }
     } else if (d.start) {
       const [px, py] = this.pixel(e);
       if (Math.hypot(px - d.start[0], py - d.start[1]) > 8) { d.b = this.endpoint(this.locate(e)); this.finishLine(); }
     }
+  }
+
+  finishShape() {
+    const d = this.draft;
+    this.draft = null;
+    const bounds = shapeBounds(scales(this.data.view), d.a, d.b);
+    if (bounds.w >= 4 && bounds.h >= 4) this.add({ type: d.type, a: d.a, b: d.b, label: '' });
+    this.render();
   }
 
   finishLine() {
@@ -602,6 +693,7 @@ class GraphEditor extends Modal {
     const label = node && node.querySelector('[data-label]');
     if (label) { x = label.getAttribute('x'); y = label.getAttribute('y'); }
     else if (it.type === 'point' || it.type === 'text') { const s = scales(this.data.view); x = s.X(it.x) + 9; y = s.Y(it.y) - 9; }
+    else if (isShape(it)) { const b = shapeBounds(scales(this.data.view), it.a, it.b); x = b.x + b.w / 2; y = b.y + b.h / 2; }
     else { const P = polyline(this.data, it); [x, y] = P[P.length - 1]; }
     this.prompt(x, y, it.label || '', (text) => {
       const cur = this.item(id);
@@ -636,7 +728,7 @@ class GraphEditor extends Modal {
 
   focusStage() { if (this.stage) this.stage.focus({ preventScroll: true }); }
 
-  typing(target) { return !!target && (target.tagName === 'TEXTAREA' || (target.tagName === 'INPUT' && target.type !== 'checkbox')); }
+  typing(target) { return !!target && (target.tagName === 'SELECT' || target.tagName === 'TEXTAREA' || (target.tagName === 'INPUT' && target.type !== 'checkbox')); }
 
   commitInput(save = true) {
     const p = this.input;
@@ -687,7 +779,7 @@ class GraphEditor extends Modal {
       return this.rotate(turn ? turn * (e.shiftKey ? 1 : 15) : 0);
     }
     if (k === 'g') { stop(); this.snap = !this.snap; return this.render(); }
-    const t = TOOLS.find((x) => x[2] === k);
+    const t = [...TOOLS, ...SHAPES].find((x) => x[2] === k);
     if (t) { stop(); this.setTool(t[0]); }
   }
 
@@ -701,6 +793,8 @@ class GraphEditor extends Modal {
     }
     draw(this.svg, data, this.selected);
     for (const id in this.toolButtons) this.toolButtons[id].classList.toggle('sg-on', id === this.tool);
+    this.shapeMenu.value = isShape({ type: this.tool }) ? this.tool : '';
+    this.shapeMenu.classList.toggle('sg-on', !!this.shapeMenu.value);
     for (const c in this.swatches) this.swatches[c].classList.toggle('sg-on', c === this.color);
     this.dashButton.classList.toggle('sg-on', this.dashed);
     this.snapButton.classList.toggle('sg-on', this.snap);
