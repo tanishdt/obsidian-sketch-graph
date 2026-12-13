@@ -41,3 +41,6 @@
 
 .sg-shape-ghost { opacity: .65; pointer-events: none; }
 .sg-shape-handle { cursor: crosshair; }
+
+.sg-venn-fill { fill-opacity: .16; pointer-events: none; }
+.sg-venn-name { fill: var(--text-normal, #222); }

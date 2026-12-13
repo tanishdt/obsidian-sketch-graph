@@ -103,7 +103,9 @@ function resolve(data, p) {
 const SHAPES = [
   ['circle', 'Circle', 'o'], ['square', 'Square', 'q'], ['rectangle', 'Rectangle', 'r'],
   ['ellipse', 'Ellipse', 'u'], ['triangle', 'Triangle', 'i'], ['diamond', 'Diamond', 'm'],
+  ['venn2', 'Venn diagram (2 sets)', 'b'], ['venn3', 'Venn diagram (3 sets)', 'n'],
 ];
+const isVenn = (it) => it?.type === 'venn2' || it?.type === 'venn3';
 const isShape = (it) => !!it && SHAPES.some(([type]) => type === it.type);
 const shapePoint = ({ x, y }) => ({ x, y }); // Snaps when placed, without attaching to a different object.
 
@@ -122,6 +124,20 @@ function shapeCorner(view, type, a, b) {
 function shapeBounds(s, a, b) {
   const ax = s.X(a.x), ay = s.Y(a.y), bx = s.X(b.x), by = s.Y(b.y);
   return { x: Math.min(ax, bx), y: Math.min(ay, by), w: Math.abs(ax - bx), h: Math.abs(ay - by) };
+}
+
+// Fit circles to the drag box without turning them into ellipses.
+function vennLayout(box, type) {
+  const three = type === 'venn3';
+  const gap = 1.08, drop = three ? gap * Math.sqrt(3) / 2 : 0;
+  const r = Math.min(box.w / (2 + gap), box.h / (2 + drop));
+  const x = box.x + box.w / 2, y = box.y + box.h / 2 - drop * r / 2;
+  const circles = [
+    { cx: x - gap * r / 2, cy: y, r, lx: x - (gap / 2 + .6) * r, ly: y, name: 'A', color: 'blue' },
+    { cx: x + gap * r / 2, cy: y, r, lx: x + (gap / 2 + .6) * r, ly: y, name: 'B', color: 'red' },
+  ];
+  if (three) circles.push({ cx: x, cy: y + drop * r, r, lx: x, ly: y + (drop + .62) * r, name: 'C', color: 'green' });
+  return circles;
 }
 
 const isPath = (it) => !!it && (it.type === 'curve' || it.type === 'fill');
@@ -181,18 +197,20 @@ function draw(svg, data, selected = []) {
   const step = v.step > 0 && (v.xmax - v.xmin) / v.step <= 100 && (v.ymax - v.ymin) / v.step <= 100 ? v.step : Math.max(v.xmax - v.xmin, v.ymax - v.ymin) / 10;
   const x0 = Math.min(Math.max(0, v.xmin), v.xmax), y0 = Math.min(Math.max(0, v.ymin), v.ymax);
   const ticks = (min, max) => { const r = []; for (let k = Math.ceil(min / step - 1e-9); k * step <= max + 1e-9; k++) r.push(+(k * step).toFixed(6)); return r; };
-  for (const x of ticks(v.xmin, v.xmax)) {
-    if (v.grid) el(svg, 'line', { x1: s.X(x), x2: s.X(x), y1: PAD, y2: H - PAD, class: 'sg-grid' });
-    if (v.numbers && x !== x0) el(svg, 'text', { x: s.X(x), y: s.Y(y0) + 15, class: 'sg-num', 'text-anchor': 'middle' }, x);
+  if (v.axes !== false) {
+    for (const x of ticks(v.xmin, v.xmax)) {
+      if (v.grid) el(svg, 'line', { x1: s.X(x), x2: s.X(x), y1: PAD, y2: H - PAD, class: 'sg-grid' });
+      if (v.numbers && x !== x0) el(svg, 'text', { x: s.X(x), y: s.Y(y0) + 15, class: 'sg-num', 'text-anchor': 'middle' }, x);
+    }
+    for (const y of ticks(v.ymin, v.ymax)) {
+      if (v.grid) el(svg, 'line', { x1: PAD, x2: W - PAD, y1: s.Y(y), y2: s.Y(y), class: 'sg-grid' });
+      if (v.numbers && y !== y0) el(svg, 'text', { x: s.X(x0) - 7, y: s.Y(y) + 4, class: 'sg-num', 'text-anchor': 'end' }, y);
+    }
+    el(svg, 'line', { x1: PAD, x2: W - PAD + 12, y1: s.Y(y0), y2: s.Y(y0), class: 'sg-axis' });
+    el(svg, 'line', { x1: s.X(x0), x2: s.X(x0), y1: H - PAD, y2: PAD - 12, class: 'sg-axis' });
+    el(svg, 'text', { x: W - PAD + 12, y: Math.min(s.Y(y0) + 32, H - 6), class: 'sg-title', 'text-anchor': 'end', 'data-axis': 'xlabel' }, v.xlabel);
+    el(svg, 'text', { x: s.X(x0) + 8, y: PAD - 14, class: 'sg-title', 'data-axis': 'ylabel' }, v.ylabel);
   }
-  for (const y of ticks(v.ymin, v.ymax)) {
-    if (v.grid) el(svg, 'line', { x1: PAD, x2: W - PAD, y1: s.Y(y), y2: s.Y(y), class: 'sg-grid' });
-    if (v.numbers && y !== y0) el(svg, 'text', { x: s.X(x0) - 7, y: s.Y(y) + 4, class: 'sg-num', 'text-anchor': 'end' }, y);
-  }
-  el(svg, 'line', { x1: PAD, x2: W - PAD + 12, y1: s.Y(y0), y2: s.Y(y0), class: 'sg-axis' });
-  el(svg, 'line', { x1: s.X(x0), x2: s.X(x0), y1: H - PAD, y2: PAD - 12, class: 'sg-axis' });
-  el(svg, 'text', { x: W - PAD + 12, y: Math.min(s.Y(y0) + 32, H - 6), class: 'sg-title', 'text-anchor': 'end', 'data-axis': 'xlabel' }, v.xlabel);
-  el(svg, 'text', { x: s.X(x0) + 8, y: PAD - 14, class: 'sg-title', 'data-axis': 'ylabel' }, v.ylabel);
   if (v.title) el(svg, 'text', { x: W / 2, y: 20, class: 'sg-title sg-heading', 'text-anchor': 'middle', 'data-axis': 'title' }, v.title);
 
   const rank = (i) => (i.type === 'fill' ? 0 : i.type === 'point' ? 2 : 1); // areas sit under lines
@@ -213,17 +231,36 @@ function draw(svg, data, selected = []) {
       if (!it.a || !it.b || ![it.a.x, it.a.y, it.b.x, it.b.y].every(Number.isFinite)) continue;
       const { x, y, w, h } = shapeBounds(s, it.a, it.b);
       const cx = x + w / 2, cy = y + h / 2;
-      let tag = 'rect', attrs = { x, y, width: w, height: h };
-      if (it.type === 'circle' || it.type === 'ellipse') {
-        tag = 'ellipse'; attrs = { cx, cy, rx: w / 2, ry: h / 2 };
-      } else if (it.type === 'triangle' || it.type === 'diamond') {
-        tag = 'polygon';
-        attrs = { points: it.type === 'triangle'
-          ? `${cx},${y} ${x + w},${y + h} ${x},${y + h}`
-          : `${cx},${y} ${x + w},${cy} ${cx},${y + h} ${x},${cy}` };
+      if (isVenn(it)) {
+        const circles = vennLayout({ x, y, w, h }, it.type);
+        for (const { cx, cy, r, color: setColor } of circles) {
+          const paint = it.color && it.color !== 'ink' ? color : COLORS[setColor];
+          el(g, 'circle', { cx, cy, r, class: 'sg-venn-fill', fill: paint });
+        }
+        circles.forEach(({ cx, cy, r, lx, ly, name, color: setColor }, n) => {
+          const paint = it.color && it.color !== 'ink' ? color : COLORS[setColor];
+          if (it.id !== 'draft') el(g, 'circle', { cx, cy, r, class: 'sg-hit' });
+          el(g, 'circle', { cx, cy, r, class: it.id === 'draft' ? 'sg-stroke sg-shape-ghost' : 'sg-stroke', style: `stroke:${paint}` + (it.dashed ? ';stroke-dasharray:7 6' : '') });
+          const label = it.setNames?.[n] ?? name;
+          if (it.id !== 'draft' && r >= 12) {
+            el(g, 'text', { x: lx, y: ly, class: 'sg-label sg-venn-name', 'text-anchor': 'middle',
+              'dominant-baseline': 'central', 'data-venn-name': n,
+              style: `font-size:${Math.min(16, Math.max(10, r / 2.7))}px` }, label || name);
+          }
+        });
+      } else {
+        let tag = 'rect', attrs = { x, y, width: w, height: h };
+        if (it.type === 'circle' || it.type === 'ellipse') {
+          tag = 'ellipse'; attrs = { cx, cy, rx: w / 2, ry: h / 2 };
+        } else if (it.type === 'triangle' || it.type === 'diamond') {
+          tag = 'polygon';
+          attrs = { points: it.type === 'triangle'
+            ? `${cx},${y} ${x + w},${y + h} ${x},${y + h}`
+            : `${cx},${y} ${x + w},${cy} ${cx},${y + h} ${x},${cy}` };
+        }
+        if (it.id !== 'draft') el(g, tag, { ...attrs, class: 'sg-hit' });
+        el(g, tag, { ...attrs, class: it.id === 'draft' ? 'sg-stroke sg-shape-ghost' : 'sg-stroke', style: `stroke:${color}` + (it.dashed ? ';stroke-dasharray:7 6' : '') });
       }
-      if (it.id !== 'draft') el(g, tag, { ...attrs, class: 'sg-hit' });
-      el(g, tag, { ...attrs, class: it.id === 'draft' ? 'sg-stroke sg-shape-ghost' : 'sg-stroke', style: `stroke:${color}` + (it.dashed ? ';stroke-dasharray:7 6' : '') });
       anchor = [cx, cy];
       if (single) endpoints(it).forEach((p, n) => {
         el(g, 'circle', { cx: s.X(p.x), cy: s.Y(p.y), r: 6, class: 'sg-handle sg-shape-handle', 'data-handle': n });
@@ -347,12 +384,13 @@ class GraphEditor extends Modal {
     const field = (key, name, type) => {
       const l = h(this.panel, 'label', '', name), i = h(l, 'input');
       i.type = type; if (type === 'number') i.step = 'any';
-      if (type === 'checkbox') i.checked = this.data.view[key]; else i.value = this.data.view[key];
+      if (type === 'checkbox') i.checked = key === 'axes' ? this.data.view[key] !== false : !!this.data.view[key]; else i.value = this.data.view[key];
       i.addEventListener('change', () => this.setView(key, type === 'checkbox' ? i.checked : type === 'number' ? parseFloat(i.value) : i.value));
       this.fields[key] = i;
     };
     field('title', 'Title', 'text'); field('xlabel', 'X name', 'text'); field('ylabel', 'Y name', 'text');
     for (const [k, n] of [['xmin', 'X min'], ['xmax', 'X max'], ['ymin', 'Y min'], ['ymax', 'Y max'], ['step', 'Grid step']]) field(k, n, 'number');
+    field('axes', 'Axes', 'checkbox');
     field('grid', 'Grid', 'checkbox'); field('numbers', 'Numbers', 'checkbox');
 
     this.stage = h(root, 'div', 'sg-stage');
@@ -423,7 +461,7 @@ class GraphEditor extends Modal {
     this.draft = null;
     if (!from.length) return this.render();
     to.push(clone(this.data)); this.data = from.pop(); this.selected = [];
-    for (const k in this.fields) { const i = this.fields[k]; if (i.type === 'checkbox') i.checked = this.data.view[k]; else i.value = this.data.view[k]; }
+    for (const k in this.fields) { const i = this.fields[k]; if (i.type === 'checkbox') i.checked = k === 'axes' ? this.data.view[k] !== false : !!this.data.view[k]; else i.value = this.data.view[k]; }
     this.render();
   }
 
@@ -681,8 +719,26 @@ class GraphEditor extends Modal {
     const hit = this.doc.elementFromPoint(e.clientX, e.clientY);
     const axis = hit && hit.getAttribute('data-axis');
     const group = hit && hit.closest('[data-id]');
-    if (group) this.rename(group.getAttribute('data-id'));
+    if (group) {
+      const id = group.getAttribute('data-id'), setIndex = hit.getAttribute('data-venn-name');
+      if (setIndex !== null && isVenn(this.item(id))) this.renameVennSet(id, Number(setIndex), hit);
+      else this.rename(id);
+    }
     else if (axis) this.prompt(hit.getAttribute('x'), hit.getAttribute('y'), this.data.view[axis], (t) => { this.fields[axis].value = t; this.setView(axis, t); });
+  }
+
+  renameVennSet(id, index, node) {
+    const it = this.item(id);
+    if (!isVenn(it)) return;
+    const name = 'ABC'[index], current = it.setNames?.[index] || name;
+    this.prompt(+node.getAttribute('x'), +node.getAttribute('y'), current, (value) => {
+      const next = value.replace(/\s+/g, ' ').slice(0, 40) || name;
+      if (next === current) return;
+      this.checkpoint();
+      it.setNames ??= [];
+      it.setNames[index] = next;
+      this.render();
+    });
   }
 
   rename(id) {

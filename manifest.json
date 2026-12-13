@@ -1,9 +1,9 @@
 {
   "id": "sketch-graph",
   "name": "Sketch Graph",
-  "version": "1.5.0",
-  "minAppVersion": "1.5.0",
-  "description": "Draw and label graphs with your mouse, inside your notes.",
+  "version": "1.6.0",
+  "minAppVersion": "1.6.0",
+  "description": "Draw editable diagrams and graphs directly in your notes, from Venn diagrams to labelled plots.",
   "author": "Tanish Vijayvargiya",
   "authorUrl": "https://tanish.digital",
   "isDesktopOnly": false

@@ -1,6 +1,35 @@
 # Sketch Graph for Obsidian
 
-Draw and label graphs with your mouse, inside your notes.
+**Draw editable diagrams and graphs directly in your Obsidian notes.**
+
+Make a two- or three-set Venn diagram for probability, sketch a flow with boxes and arrows, or draw and label a graph without leaving your note. Choose a shape, drag or tap to place it, and edit it again whenever you need to. Your drawing stays in your Markdown note.
+
+[Quick start](#quick-start) · [Venn diagrams](#venn-diagrams) · [What you can draw](#what-you-can-draw) · [Install](#install)
+
+## Quick start
+
+1. In an editable note, open the command palette and run **Sketch Graph: Insert graph into note**.
+2. Click **Edit graph**. Choose **Shapes**, **Pen**, or a graphing tool from the toolbar.
+3. Add labels with **Text**, or double-click a shape to label it. Choose **Save** to keep the drawing in the note.
+
+### Venn diagrams
+
+1. From **Shapes**, choose **Venn diagram (2 sets)** or **Venn diagram (3 sets)**. Drag a rectangle around the area you want, or tap/click two opposite corners.
+2. The overlapping circles come with translucent fills and labels **A**, **B**, and **C** as needed. In **Select** mode, double-click a set label to rename it. Use **Text** to annotate an overlap with a count, example, or probability.
+3. Drag an outline to move the whole diagram. Drag a corner handle to resize it. For a diagram without graph paper, open **Axes** and turn off its **Axes** checkbox; switch it back on to restore the background.
+
+![SketchGraph note preview with two overlapping sets on the left and three on the right](docs/venn-diagrams.webp)
+
+## What you can draw
+
+| Draw | Use |
+| --- | --- |
+| **Venn and set diagrams** | Two or three overlapping circles with editable set names and room for annotations. |
+| **Concept diagrams and simple flows** | Circles, squares, rectangles, ellipses, triangles and diamonds, plus arrows and text. |
+| **Graphs and plots** | Points, connected lines, curves, filled areas, axis labels and adjustable grid and ranges. |
+| **Freehand sketches** | Draw with the pen, combine it with shapes, and add movable labels. |
+
+You can mix any of these in the same drawing.
 
 ## Install
 
@@ -21,7 +50,7 @@ Draw and label graphs with your mouse, inside your notes.
 Command palette (Ctrl/Cmd+P) > **Sketch Graph: Insert graph into note**. Then press **Edit graph** (or double-click the graph).
 
 For Canvas, add that note to the canvas (click the card first, then press Edit graph).
-<img width="1072" height="846" alt="image" src="https://github.com/user-attachments/assets/8a472a7c-1fc3-4160-9181-909f2c9f314b" />
+<img width="1072" height="846" alt="SketchGraph editor with a labelled graph and drawing toolbar" src="https://github.com/user-attachments/assets/8a472a7c-1fc3-4160-9181-909f2c9f314b" />
 
 
 ## Drawing
@@ -37,7 +66,7 @@ For Canvas, add that note to the canvas (click the card first, then press Edit g
 | V | Select | Drag to move, double-click to rename, drag labels to reposition |
 | E | Erase | Click to delete |
 
-**Add a shape:** Open **Shapes** in the drawing toolbar and choose Circle, Square, Rectangle, Ellipse, Triangle, or Diamond. Drag out the shape, or tap/click two opposite corners. Circles and squares lock equal width and height when drawn or resized. Shapes are anchored in graph coordinates, so later axis scale changes can stretch them.
+**Add a shape:** Open **Shapes** in the drawing toolbar and choose Circle, Square, Rectangle, Ellipse, Triangle, Diamond, or a two- or three-set Venn diagram. Drag out the shape, or tap/click two opposite corners. Circles and squares lock equal width and height when drawn or resized. Shapes are anchored in graph coordinates, so later axis scale changes can stretch them.
 
 - In **Select** mode, click a shape’s outline and drag to move it. Drag a corner handle to resize it, or double-click the outline to add a label. Shapes use the existing colour, dashed outline, Undo, and Erase controls.
 - Rotate any text or label to any angle: in Select mode click it, then drag the round handle (hold Shift for 15° steps), or press `[` / `]` (15°, with Shift 1°). `0` resets.
@@ -50,11 +79,11 @@ For Canvas, add that note to the canvas (click the card first, then press Edit g
 - G toggles snapping (points, line intersections, half grid steps).
 - Lines that start or end on a point stay attached when you move it.
 - Ctrl/Cmd+Z undo, Ctrl/Cmd+Shift+Z redo, Delete removes the selection.
-- **Axes** sets title, axis names, ranges, grid and numbers. In Select mode you can double-click an axis name to change it.
+- **Axes** sets the title, axis visibility, axis names, ranges, grid and numbers. In Select mode you can double-click an axis name to change it.
 - Closing the editor saves. **Discard** throws the changes away.
 
 ## Storage
-Each graph is plain text in a `sketchgraph` code block, so it syncs and versions like any note.
+Each diagram or graph is plain text in a `sketchgraph` code block, so it syncs and versions like any note.
 
 ## Author
 Tanish Vijayvargiya, [tanish.digital](https://tanish.digital)
