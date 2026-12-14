@@ -301,6 +301,12 @@ function statDraw(parent, chart, box, color = COLORS.blue, selected = false, das
 }
 
 const isShape = (it) => !!it && (isChart(it) || SHAPES.some(([type]) => type === it.type));
+const DEFAULT_LABEL_SIZE = 15;
+const MIN_FONT_SIZE = 8, MAX_FONT_SIZE = 72;
+const clampFontSize = (n) => Math.min(MAX_FONT_SIZE, Math.max(MIN_FONT_SIZE, Math.round(n)));
+const fontSizeOf = (n, fallback) => typeof n === 'number' && Number.isFinite(n) ? clampFontSize(n) : fallback;
+const fontAttrs = (n, fallback) => Number.isFinite(n) ? { 'font-size': fontSizeOf(n, fallback) + 'px', style: 'font-size:' + fontSizeOf(n, fallback) + 'px' } : {};
+const supportsFontSize = (it) => !!it && (it.type === 'text' || !!it.label || isVenn(it));
 const shapePoint = ({ x, y }) => ({ x, y }); // Snaps when placed, without attaching to a different object.
 
 function shapeCorner(view, type, a, b) {
@@ -387,6 +393,8 @@ function el(parent, tag, attrs = {}, text) {
 function draw(svg, data, selected = []) {
   while (svg.firstChild) svg.removeChild(svg.firstChild);
   const v = data.view, s = scales(v);
+  const tickSize = Number.isFinite(v.axisFontSize) ? Math.max(7, Math.round(fontSizeOf(v.axisFontSize, 14) * 11 / 14)) : null;
+  const titles = fontAttrs(v.axisFontSize, 14);
   svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
   const step = v.step > 0 && (v.xmax - v.xmin) / v.step <= 100 && (v.ymax - v.ymin) / v.step <= 100 ? v.step : Math.max(v.xmax - v.xmin, v.ymax - v.ymin) / 10;
   const x0 = Math.min(Math.max(0, v.xmin), v.xmax), y0 = Math.min(Math.max(0, v.ymin), v.ymax);
@@ -394,18 +402,18 @@ function draw(svg, data, selected = []) {
   if (v.axes !== false) {
     for (const x of ticks(v.xmin, v.xmax)) {
       if (v.grid) el(svg, 'line', { x1: s.X(x), x2: s.X(x), y1: PAD, y2: H - PAD, class: 'sg-grid' });
-      if (v.numbers && x !== x0) el(svg, 'text', { x: s.X(x), y: s.Y(y0) + 15, class: 'sg-num', 'text-anchor': 'middle' }, x);
+      if (v.numbers && x !== x0) el(svg, 'text', { x: s.X(x), y: s.Y(y0) + 15, class: 'sg-num', 'text-anchor': 'middle', ...(tickSize ? { style: 'font-size:' + tickSize + 'px' } : {}) }, x);
     }
     for (const y of ticks(v.ymin, v.ymax)) {
       if (v.grid) el(svg, 'line', { x1: PAD, x2: W - PAD, y1: s.Y(y), y2: s.Y(y), class: 'sg-grid' });
-      if (v.numbers && y !== y0) el(svg, 'text', { x: s.X(x0) - 7, y: s.Y(y) + 4, class: 'sg-num', 'text-anchor': 'end' }, y);
+      if (v.numbers && y !== y0) el(svg, 'text', { x: s.X(x0) - 7, y: s.Y(y) + 4, class: 'sg-num', 'text-anchor': 'end', ...(tickSize ? { style: 'font-size:' + tickSize + 'px' } : {}) }, y);
     }
     el(svg, 'line', { x1: PAD, x2: W - PAD + 12, y1: s.Y(y0), y2: s.Y(y0), class: 'sg-axis' });
     el(svg, 'line', { x1: s.X(x0), x2: s.X(x0), y1: H - PAD, y2: PAD - 12, class: 'sg-axis' });
-    el(svg, 'text', { x: W - PAD + 12, y: Math.min(s.Y(y0) + 32, H - 6), class: 'sg-title', 'text-anchor': 'end', 'data-axis': 'xlabel' }, v.xlabel);
-    el(svg, 'text', { x: s.X(x0) + 8, y: PAD - 14, class: 'sg-title', 'data-axis': 'ylabel' }, v.ylabel);
+    el(svg, 'text', { x: W - PAD + 12, y: Math.min(s.Y(y0) + 32, H - 6), class: 'sg-title', 'text-anchor': 'end', 'data-axis': 'xlabel', ...titles }, v.xlabel);
+    el(svg, 'text', { x: s.X(x0) + 8, y: PAD - 14, class: 'sg-title', 'data-axis': 'ylabel', ...titles }, v.ylabel);
   }
-  if (v.title) el(svg, 'text', { x: W / 2, y: 20, class: 'sg-title sg-heading', 'text-anchor': 'middle', 'data-axis': 'title' }, v.title);
+  if (v.title) el(svg, 'text', { x: W / 2, y: Number.isFinite(v.axisFontSize) ? Math.max(20, Math.min(42, fontSizeOf(v.axisFontSize, 14) + 3)) : 20, class: 'sg-title sg-heading', 'text-anchor': 'middle', 'data-axis': 'title', ...titles }, v.title);
 
   const rank = (i) => (i.type === 'fill' ? 0 : i.type === 'point' ? 2 : 1); // areas sit under lines
   const order = [...data.items].sort((a, b) => rank(a) - rank(b));
@@ -442,7 +450,7 @@ function draw(svg, data, selected = []) {
           if (it.id !== 'draft' && r >= 12) {
             el(g, 'text', { x: lx, y: ly, class: 'sg-label sg-venn-name', 'text-anchor': 'middle',
               'dominant-baseline': 'central', 'data-venn-name': n,
-              style: `font-size:${Math.min(16, Math.max(10, r / 2.7))}px` }, label || name);
+              style: `font-size:${fontSizeOf(it.fontSize, Math.min(16, Math.max(10, r / 2.7)))}px` }, label || name);
           }
         });
       } else {
@@ -492,7 +500,7 @@ function draw(svg, data, selected = []) {
     }
     if (it.label) {
       const x = anchor[0] + (it.dx || 0), y = anchor[1] + (it.dy || 0), rot = it.rot || 0;
-      const text = el(g, 'text', { x, y, class: 'sg-label', style: `fill:${color}` + (it.type === 'fill' || isShape(it) ? ';text-anchor:middle' : ''), 'data-label': '1', transform: `rotate(${rot} ${x} ${y})` });
+      const text = el(g, 'text', { x, y, class: 'sg-label', style: `fill:${color}` + (Number.isFinite(it.fontSize) ? ';font-size:' + fontSizeOf(it.fontSize, DEFAULT_LABEL_SIZE) + 'px' : '') + (it.type === 'fill' || isShape(it) ? ';text-anchor:middle' : ''), 'data-label': '1', transform: `rotate(${rot} ${x} ${y})` });
       String(it.label).split('\n').forEach((row, n) => el(text, 'tspan', { x, dy: n ? '1.25em' : 0 }, row || '\u00a0'));
       if (single) {
         const rad = (rot * Math.PI) / 180, hx = x + 32 * Math.sin(rad), hy = y - 32 * Math.cos(rad);
@@ -593,16 +601,42 @@ class GraphEditor extends Modal {
     button(bar2, 'Delete', () => this.remove(...this.selected), 'Delete key');
     button(bar2, 'Axes', () => { this.panel.hidden = !this.panel.hidden; });
 
+    const font = h(bar2, 'div', 'sg-font-tools');
+    font.setAttribute('role', 'group');
+    font.setAttribute('aria-label', 'Text size controls');
+    font.title = 'In Select mode, click text or a label to change its font size';
+    h(font, 'label', '', 'Font size').htmlFor = 'sg-font-' + uid();
+    const fontId = font.firstElementChild.htmlFor;
+    this.fontDown = button(font, '−', () => this.changeFontSize(-1, true), 'Decrease font size');
+    this.fontDown.setAttribute('aria-label', 'Decrease font size');
+    this.fontInput = h(font, 'input');
+    this.fontInput.id = fontId;
+    this.fontInput.type = 'number'; this.fontInput.min = MIN_FONT_SIZE; this.fontInput.max = MAX_FONT_SIZE; this.fontInput.step = 1;
+    this.fontInput.inputMode = 'numeric';
+    const commitFont = () => {
+      const val = this.fontInput.value.trim();
+      if (val && Number.isFinite(Number(val))) this.changeFontSize(Number(val));
+      else this.refreshFontSize();
+    };
+    this.fontInput.addEventListener('change', commitFont);
+    this.fontInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); commitFont(); this.focusStage(); }
+    });
+    this.fontUp = button(font, '+', () => this.changeFontSize(1, true), 'Increase font size');
+    this.fontUp.setAttribute('aria-label', 'Increase font size');
+
     this.panel = h(root, 'div', 'sg-panel'); this.panel.hidden = true;
     this.fields = {};
     const field = (key, name, type) => {
       const l = h(this.panel, 'label', '', name), i = h(l, 'input');
       i.type = type; if (type === 'number') i.step = 'any';
-      if (type === 'checkbox') i.checked = key === 'axes' ? this.data.view[key] !== false : !!this.data.view[key]; else i.value = this.data.view[key];
+      if (type === 'checkbox') i.checked = key === 'axes' ? this.data.view[key] !== false : !!this.data.view[key]; else i.value = this.data.view[key] ?? '';
       i.addEventListener('change', () => this.setView(key, type === 'checkbox' ? i.checked : type === 'number' ? parseFloat(i.value) : i.value));
       this.fields[key] = i;
     };
     field('title', 'Title', 'text'); field('xlabel', 'X name', 'text'); field('ylabel', 'Y name', 'text');
+    field('axisFontSize', 'Axis / title size', 'number');
+    Object.assign(this.fields.axisFontSize, { min: MIN_FONT_SIZE, max: 32, step: 1, placeholder: 'Auto' });
     for (const [k, n] of [['xmin', 'X min'], ['xmax', 'X max'], ['ymin', 'Y min'], ['ymax', 'Y max'], ['step', 'Grid step']]) field(k, n, 'number');
     field('axes', 'Axes', 'checkbox');
     field('grid', 'Grid', 'checkbox'); field('numbers', 'Numbers', 'checkbox');
@@ -769,11 +803,21 @@ class GraphEditor extends Modal {
     this.draft = null;
     if (!from.length) return this.render();
     to.push(clone(this.data)); this.data = from.pop(); this.selected = [];
-    for (const k in this.fields) { const i = this.fields[k]; if (i.type === 'checkbox') i.checked = k === 'axes' ? this.data.view[k] !== false : !!this.data.view[k]; else i.value = this.data.view[k]; }
+    for (const k in this.fields) { const i = this.fields[k]; if (i.type === 'checkbox') i.checked = k === 'axes' ? this.data.view[k] !== false : !!this.data.view[k]; else i.value = this.data.view[k] ?? ''; }
     this.render();
   }
 
   setView(key, value) {
+    if (key === 'axisFontSize') {
+      const raw = this.fields.axisFontSize.value;
+      const next = raw && Number.isFinite(value) ? Math.min(32, clampFontSize(value)) : undefined;
+      this.fields.axisFontSize.value = next ?? '';
+      if (next === this.data.view.axisFontSize) return;
+      this.checkpoint();
+      if (next === undefined) delete this.data.view.axisFontSize; else this.data.view.axisFontSize = next;
+      this.render();
+      return;
+    }
     const v = Object.assign({}, this.data.view, { [key]: value });
     if (Number.isNaN(value) || v.xmax <= v.xmin || v.ymax <= v.ymin || v.step <= 0) {
       this.fields[key].value = this.data.view[key];
@@ -785,6 +829,35 @@ class GraphEditor extends Modal {
   item(id) { return this.data.items.find((i) => i.id === id); }
   chosen() { return this.selected.map((id) => this.item(id)).filter(Boolean); }
   restyle(key, val) { const list = this.chosen(); if (list.length) { this.checkpoint(); for (const it of list) it[key] = val; } }
+
+  currentFontSize(it) {
+    if (isVenn(it) && !Number.isFinite(it.fontSize) && it.a && it.b) {
+      const circle = vennLayout(shapeBounds(scales(this.data.view), it.a, it.b), it.type)[0];
+      return Math.round(Math.min(16, Math.max(10, (circle?.r ?? 40) / 2.7)));
+    }
+    return fontSizeOf(it.fontSize, DEFAULT_LABEL_SIZE);
+  }
+
+  changeFontSize(value, relative = false) {
+    if (!Number.isFinite(value)) return;
+    const changes = this.chosen().filter(supportsFontSize).map((it) => [it, this.currentFontSize(it)])
+      .map(([it, size]) => [it, clampFontSize(relative ? size + value : value), size])
+      .filter(([, next, old]) => next !== old);
+    if (changes.length) {
+      this.checkpoint();
+      for (const [it, next] of changes) it.fontSize = next;
+      this.render();
+    } else this.refreshFontSize();
+  }
+
+  refreshFontSize() {
+    if (!this.fontInput) return;
+    const selected = this.chosen().filter(supportsFontSize);
+    const sizes = new Set(selected.map((it) => this.currentFontSize(it)));
+    this.fontInput.disabled = this.fontDown.disabled = this.fontUp.disabled = !selected.length;
+    this.fontInput.placeholder = selected.length ? 'Mixed' : '—';
+    this.fontInput.value = sizes.size === 1 ? [...sizes][0] : '';
+  }
 
   /* Turn every selected label by a step, or set it back to zero when step is 0. */
   rotate(step) {
@@ -1216,6 +1289,7 @@ class GraphEditor extends Modal {
     this.snapButton.classList.toggle('sg-on', this.snap);
     const chartSelected = this.selected.length === 1 && isChart(this.item(this.selected[0]));
     this.editChartButton.hidden = !chartSelected;
+    this.refreshFontSize();
     this.status.textContent = chartSelected ? 'Drag to move, use corners to resize. Edit chart data to change the values.' : HINTS[this.tool];
   }
 }
@@ -1426,4 +1500,4 @@ class SketchGraphPlugin extends Plugin {
 }
 
 module.exports = SketchGraphPlugin;
-module.exports.internals = { GraphEditor, removeBlock, duplicateBlock, replaceBlock, parse, serialize, block, blank, statData, histogramBins, statBox };
+module.exports.internals = { GraphEditor, removeBlock, duplicateBlock, replaceBlock, parse, serialize, block, blank, statData, histogramBins, statBox, fontSizeOf, supportsFontSize };

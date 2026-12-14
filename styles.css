@@ -70,3 +70,9 @@
   .sg-chart-layout { grid-template-columns: minmax(0,1fr); }
   .sg-chart-preview { width: min(280px,100%); margin: 0 auto; }
 }
+
+.sg-font-tools { display: inline-flex; flex-wrap: nowrap; align-items: center; gap: 4px; padding-inline: 5px; }
+.sg-font-tools label { font-size: 12px; white-space: nowrap; }
+.sg-font-tools input { width: 4.4em; text-align: center; }
+.sg-font-tools button { min-width: 26px; padding-inline: 5px; }
+.sg-font-tools :disabled { opacity: .58; }
