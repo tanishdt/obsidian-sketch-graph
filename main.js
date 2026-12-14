@@ -7,6 +7,33 @@ const W = 720, H = 480, PAD = 48;
 const COLORS = { ink: 'var(--text-normal)', blue: '#3b82f6', red: '#ef4444', green: '#22a06b', orange: '#f59e0b', purple: '#8b5cf6' };
 
 const uid = () => Math.random().toString(36).slice(2, 9);
+
+const CHART_TEMPLATES = {
+  bar: 'Vertical bars',
+  horizontal: 'Horizontal bars',
+  histogram: 'Histogram',
+};
+
+/* The bars are normal graph rectangles, not a chart that recalculates when edited. */
+function chartTemplate(kind, view, color) {
+  if (!Object.hasOwn(CHART_TEMPLATES, kind)) return [];
+  const { xmin, xmax, ymin, ymax } = view;
+  const x = (t) => xmin * (1 - t) + xmax * t;
+  const y = (t) => ymin * (1 - t) + ymax * t;
+  const baseline = (min, max) => min <= 0 && max > 0 && -min / (max - min) <= 0.25 ? 0 : min;
+  const horizontal = kind === 'horizontal';
+  const histogram = kind === 'histogram';
+  const heights = histogram ? [0.24, 0.5, 0.8, 0.55, 0.29, 0.16] : [0.36, 0.66, 0.48, 0.82];
+  const count = heights.length, step = 0.8 / count;
+  const gap = histogram ? 0 : step * 0.19;
+  return heights.map((height, i) => {
+    const n = horizontal ? count - 1 - i : i;
+    const start = 0.1 + n * step + gap, end = 0.1 + (n + 1) * step - gap;
+    return { type: 'rectangle', id: uid(), color, filled: true, label: '',
+      a: horizontal ? { x: baseline(xmin, xmax), y: y(start) } : { x: x(start), y: baseline(ymin, ymax) },
+      b: horizontal ? { x: x(height), y: y(end) } : { x: x(end), y: y(height) } };
+  });
+}
 const clone = (o) => JSON.parse(JSON.stringify(o));
 
 function blank() {
@@ -463,7 +490,9 @@ function draw(svg, data, selected = []) {
             ? `${cx},${y} ${x + w},${y + h} ${x},${y + h}`
             : `${cx},${y} ${x + w},${cy} ${cx},${y + h} ${x},${cy}` };
         }
-        if (it.id !== 'draft') el(g, tag, { ...attrs, class: 'sg-hit' });
+        const filled = it.type === 'rectangle' && it.filled === true;
+        if (it.id !== 'draft') el(g, tag, { ...attrs, class: 'sg-hit', ...(filled ? { style: 'fill:transparent' } : {}) });
+        if (filled) el(g, tag, { ...attrs, fill: color, 'fill-opacity': 0.24, 'pointer-events': 'none' });
         el(g, tag, { ...attrs, class: it.id === 'draft' ? 'sg-stroke sg-shape-ghost' : 'sg-stroke', style: `stroke:${color}` + (it.dashed ? ';stroke-dasharray:7 6' : '') });
       }
       anchor = [cx, cy];
@@ -517,7 +546,7 @@ const TOOLS = [
   ['curve', 'Curve', 'c'], ['fill', 'Fill', 'f'], ['pen', 'Pen', 'd'], ['text', 'Text', 't'], ['erase', 'Erase', 'e'],
 ];
 const HINTS = {
-  select: 'Drag to move, Shift+click to select several, double-click to rename, Delete removes. Rotate text: drag the round handle (Shift: 15° steps) or press [ ]. 0 resets.',
+  select: 'Drag to move, drag corner handles to resize, Shift+click to select several, double-click to rename, Delete removes. Rotate text: drag the round handle (Shift: 15° steps) or press [ ]. 0 resets.',
   point: 'Click to mark a point, type its name, press Enter. Snaps to intersections.',
   line: 'Click the start, then the end (or drag). Clicking a point attaches the line to it.',
   arrow: 'Click the start, then the end (or drag).',
@@ -572,14 +601,25 @@ class GraphEditor extends Modal {
     });
 
     this.chartMenu = h(bar, 'select', 'sg-chart-menu');
-    this.chartMenu.setAttribute('aria-label', 'Chart type');
-    h(this.chartMenu, 'option', '', 'Charts').value = '';
+    this.chartMenu.setAttribute('aria-label', 'Generate Charts');
+    h(this.chartMenu, 'option', '', 'Generate Charts').value = '';
     for (const [id, info] of Object.entries(CHARTS)) h(this.chartMenu, 'option', '', info[0]).value = id;
     this.chartMenu.addEventListener('change', () => {
       const kind = this.chartMenu.value;
       if (kind) { this.commitInput(); this.openChart(kind); }
       this.chartMenu.value = '';
     });
+    this.insertChartMenu = h(bar, 'select', 'sg-chart-menu');
+    this.insertChartMenu.setAttribute('aria-label', 'Insert Charts');
+    this.insertChartMenu.title = 'Insert a starter chart with draggable and resizable bars';
+    h(this.insertChartMenu, 'option', '', 'Insert Charts').value = '';
+    for (const [id, name] of Object.entries(CHART_TEMPLATES)) h(this.insertChartMenu, 'option', '', name).value = id;
+    this.insertChartMenu.addEventListener('change', () => {
+      const kind = this.insertChartMenu.value;
+      this.insertChartMenu.value = '';
+      if (kind) { this.commitInput(); this.insertChart(kind); this.focusStage(); }
+    });
+
     this.editChartButton = h(bar, 'button', 'sg-chart-edit', 'Edit chart data');
     this.editChartButton.type = 'button';
     this.editChartButton.hidden = true;
@@ -743,6 +783,17 @@ class GraphEditor extends Modal {
       }
       this.closeChart(); this.render();
     });
+  }
+
+  insertChart(kind) {
+    const color = this.color === 'ink' ? 'blue' : this.color;
+    const shapes = chartTemplate(kind, this.data.view, color);
+    if (!shapes.length) return;
+    this.setTool('select');
+    this.checkpoint();
+    this.data.items.push(...shapes);
+    this.selected = [shapes[0].id];
+    this.render();
   }
 
   openChart(kind, id = null) {

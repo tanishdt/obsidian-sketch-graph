@@ -4,7 +4,7 @@
 
 Make a two- or three-set Venn diagram for probability, sketch a flow with boxes and arrows, or draw and label a graph without leaving your note. Choose a shape, drag or tap to place it, and edit it again whenever you need to. Your drawing stays in your Markdown note.
 
-[Quick start](#quick-start) · [Charts from data](#charts-from-data) · [Venn diagrams](#venn-diagrams) · [What you can draw](#what-you-can-draw) · [Install](#install)
+[Quick start](#quick-start) · [Charts from data](#charts-from-data) · [Editable chart templates](#editable-chart-templates) · [Venn diagrams](#venn-diagrams) · [What you can draw](#what-you-can-draw) · [Install](#install)
 
 ## Quick start
 
@@ -12,7 +12,11 @@ Make a two- or three-set Venn diagram for probability, sketch a flow with boxes 
 2. Click **Edit graph**. Choose **Shapes**, **Pen**, or a graphing tool from the toolbar.
 3. Add labels with **Text**, or double-click a shape to label it. Choose **Save** to keep the drawing in the note.
 
-### Venn diagrams
+### Editable chart templates
+
+In **Edit graph → Insert Charts**, choose **Vertical bars**, **Horizontal bars**, or **Histogram**. This adds starter bars or bins as separate shapes on the graph's existing axes, with the first shape selected. Drag inside a bar to move it, or select it and drag a corner handle to resize it. Use **Undo** once to remove the whole insertion. These are hand-editable drawings; use **Generate Charts** when the bars should be calculated from data.
+
+## Venn diagrams
 
 1. From **Shapes**, choose **Venn diagram (2 sets)** or **Venn diagram (3 sets)**. Drag a rectangle around the area you want, or tap/click two opposite corners.
 2. The overlapping circles come with translucent fills and labels **A**, **B**, and **C** as needed. In **Select** mode, double-click a set label to rename it. Use **Text** to annotate an overlap with a count, example, or probability.
@@ -22,7 +26,7 @@ Make a two- or three-set Venn diagram for probability, sketch a flow with boxes 
 
 ## Charts from data
 
-In **Edit graph → Charts**, choose a chart, paste the values, and see the preview before adding it. Use **Select** to move or resize the chart. Double-click it (or choose **Edit chart data**) to edit the numbers later. Each chart has its own axes; for a clean background, turn off the sketch's grid and axes in **Axes**.
+In **Edit graph → Generate Charts**, choose a chart, paste the values, and see the preview before adding it. Use **Select** to move or resize the chart. Double-click it (or choose **Edit chart data**) to edit the numbers later. Each chart has its own axes; for a clean background, turn off the sketch's grid and axes in **Axes**.
 
 | Chart | What to enter |
 | --- | --- |
