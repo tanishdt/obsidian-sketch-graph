@@ -77,7 +77,7 @@ For Canvas, add that note to the canvas (click the card first, then press Edit g
 | D | Pen | Freehand |
 | T | Text | Click and type |
 | V | Select | Drag to move, double-click to rename, drag labels to reposition |
-| E | Erase | Click to delete |
+| E | Erase | Click one object, or hold and drag to erase everything you cross |
 
 **Add a shape:** Open **Shapes** in the drawing toolbar and choose Circle, Square, Rectangle, Ellipse, Triangle, Diamond, or a two- or three-set Venn diagram. Drag out the shape, or tap/click two opposite corners. Circles and squares lock equal width and height when drawn or resized. Shapes are anchored in graph coordinates, so later axis scale changes can stretch them.
 
@@ -91,7 +91,7 @@ For Canvas, add that note to the canvas (click the card first, then press Edit g
 - **Delete** on a graph removes it from the note after a second click to confirm.
 - G toggles snapping (points, line intersections, half grid steps).
 - Lines that start or end on a point stay attached when you move it.
-- Ctrl/Cmd+Z undo, Ctrl/Cmd+Shift+Z redo, Delete removes the selection.
+- Ctrl/Cmd+Z undo, Ctrl/Cmd+Shift+Z redo, Delete removes the selection. One Undo restores a whole eraser swipe.
 - **Axes** sets the title, axis visibility, axis names, ranges, grid and numbers. In Select mode you can double-click an axis name to change it.
 - Closing the editor saves. **Discard** throws the changes away.
 

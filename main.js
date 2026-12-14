@@ -517,7 +517,7 @@ const HINTS = {
   fill: 'Click each corner of the area. Click the first corner again, double-click or press Enter to fill. Pick a colour first or after.',
   pen: 'Hold and draw freehand.',
   text: 'Click where the text should go.',
-  erase: 'Click anything to delete it.',
+  erase: 'Click one object, or hold and drag across several. Undo restores the whole swipe.',
   ...Object.fromEntries(SHAPES.map(([id, name]) => [id, `${name}: drag across the graph or click two opposite corners. Select its outline to move or resize it.`])),
 };
 
@@ -538,7 +538,7 @@ class GraphEditor extends Modal {
     this.original = serialize(data);
     this.onSave = onSave;
     this.tool = 'select'; this.color = 'ink'; this.dashed = false; this.snap = true;
-    this.selected = []; this.draft = null; this.drag = null; this.input = null;
+    this.selected = []; this.draft = null; this.drag = null; this.input = null; this.erasing = null;
     this.undoStack = []; this.redoStack = [];
   }
 
@@ -620,7 +620,11 @@ class GraphEditor extends Modal {
     this.svg.addEventListener('pointerdown', (e) => this.down(e));
     this.svg.addEventListener('pointermove', (e) => this.move(e));
     this.svg.addEventListener('pointerup', (e) => this.up(e));
-    this.svg.addEventListener('pointercancel', () => {
+    this.svg.addEventListener('lostpointercapture', (e) => {
+      if (this.erasing?.pointer === e.pointerId) this.finishErase();
+    });
+    this.svg.addEventListener('pointercancel', (e) => {
+      if (this.erasing?.pointer === e.pointerId) return this.finishErase(true);
       if (this.drag && isShape(this.item(this.drag.id))) this.data = this.drag.before;
       this.drag = null;
       if (isShape(this.draft)) this.draft = null;
@@ -741,6 +745,7 @@ class GraphEditor extends Modal {
   }
 
   onClose() {
+    this.finishErase();
     this.commitInput();
     if (isPath(this.draft)) this.finishPath(false);
     this.doc.removeEventListener('keydown', this.keyHandler, true);
@@ -749,6 +754,7 @@ class GraphEditor extends Modal {
   }
 
   setTool(t) {
+    this.finishErase();
     if (this.chartDraft) this.closeChart();
     if (isPath(this.draft)) this.finishPath(false);
     this.tool = t; this.draft = null;
@@ -757,8 +763,8 @@ class GraphEditor extends Modal {
   }
 
   checkpoint(snapshot = clone(this.data)) { this.undoStack.push(snapshot); if (this.undoStack.length > 100) this.undoStack.shift(); this.redoStack = []; }
-  undo() { this.travel(this.undoStack, this.redoStack); }
-  redo() { this.travel(this.redoStack, this.undoStack); }
+  undo() { this.finishErase(); this.travel(this.undoStack, this.redoStack); }
+  redo() { this.finishErase(); this.travel(this.redoStack, this.undoStack); }
   travel(from, to) {
     this.draft = null;
     if (!from.length) return this.render();
@@ -789,10 +795,11 @@ class GraphEditor extends Modal {
     this.render();
   }
 
-  remove(...ids) {
+  remove(...ids) { this.removeItems(ids); }
+  removeItems(ids, record = true) {
     const gone = ids.map((id) => this.item(id)).filter(Boolean);
     if (!gone.length) return;
-    this.checkpoint();
+    if (record) this.checkpoint();
     for (const it of this.data.items) for (const p of endpoints(it)) {
       const t = p.ref && gone.find((g) => g.id === p.ref);
       if (t) { delete p.ref; p.x = t.x; p.y = t.y; }
@@ -837,8 +844,43 @@ class GraphEditor extends Modal {
     return it;
   }
 
+  beginErase(e, capture) {
+    if (this.erasing) return;
+    this.erasing = { pointer: e.pointerId, x: e.clientX, y: e.clientY, before: null, selected: [...this.selected] };
+    capture();
+    this.sweepErase(e);
+  }
+
+  sweepErase(e) {
+    const stroke = this.erasing;
+    if (!stroke || stroke.pointer !== e.pointerId) return;
+    const dx = e.clientX - stroke.x, dy = e.clientY - stroke.y;
+    const steps = Math.max(1, Math.min(4096, Math.ceil(Math.hypot(dx, dy) / 3)));
+    const ids = new Set();
+    for (let i = 1; i <= steps; i++) {
+      // Pointer capture retargets events to the SVG. Hit-test the actual position instead.
+      const hit = this.doc.elementFromPoint(stroke.x + dx * i / steps, stroke.y + dy * i / steps);
+      const group = hit?.closest('.sg-item[data-id]');
+      if (group && this.svg.contains(group)) ids.add(group.getAttribute('data-id'));
+    }
+    stroke.x = e.clientX; stroke.y = e.clientY;
+    if (!ids.size) return;
+    if (!stroke.before) stroke.before = clone(this.data);
+    this.removeItems([...ids], false);
+  }
+
+  finishErase(cancel = false) {
+    const stroke = this.erasing;
+    if (!stroke) return;
+    this.erasing = null;
+    if (stroke.before) {
+      if (cancel) { this.data = stroke.before; this.selected = stroke.selected; this.render(); }
+      else this.checkpoint(stroke.before);
+    }
+  }
+
   down(e) {
-    if (e.button !== 0) return;
+    if (e.button !== 0 || this.erasing) return;
     e.preventDefault();
     this.stage.focus({ preventScroll: true }); // so Delete and shortcuts act on the graph
     if (this.input) { this.commitInput(); this.last = null; return; }
@@ -853,7 +895,7 @@ class GraphEditor extends Modal {
     const p = this.locate(e);
     const capture = () => { try { this.svg.setPointerCapture(e.pointerId); } catch (x) { /* not supported */ } };
 
-    if (this.tool === 'erase') { if (id) this.remove(id); return; }
+    if (this.tool === 'erase') return this.beginErase(e, capture);
     if (this.tool === 'select') {
       const handle = e.target.getAttribute('data-handle');
       const pivot = e.target.hasAttribute('data-rotate') ? [+e.target.getAttribute('data-px'), +e.target.getAttribute('data-py')] : null;
@@ -910,6 +952,11 @@ class GraphEditor extends Modal {
   raw(e) { const [px, py] = this.pixel(e), s = scales(this.data.view); return [+s.ix(px).toFixed(3), +s.iy(py).toFixed(3)]; }
 
   move(e) {
+    if (this.erasing) {
+      if (this.erasing.pointer !== e.pointerId) return;
+      if (e.pointerType === 'mouse' && !(e.buttons & 1)) return this.finishErase();
+      return this.sweepErase(e);
+    }
     const d = this.draft;
     if (this.drag) {
       const g = this.drag, it = this.item(g.id), [px, py] = this.pixel(e), s = scales(this.data.view);
@@ -966,6 +1013,10 @@ class GraphEditor extends Modal {
   }
 
   up(e) {
+    if (this.erasing) {
+      if (this.erasing.pointer !== e.pointerId) return;
+      this.sweepErase(e); return this.finishErase();
+    }
     if (this.drag) {
       const g = this.drag; this.drag = null;
       if (g.moved) this.checkpoint(g.before);
@@ -1101,6 +1152,7 @@ class GraphEditor extends Modal {
 
   /* Esc: end the shape being drawn (staying in the tool), then clear selection, then Select mode, then close. */
   escape() {
+    if (this.erasing) return this.finishErase(true);
     if (this.chartDraft) return this.closeChart();
     if (this.input) return this.commitInput(false);
     if (isPath(this.draft)) return this.finishPath(false);
