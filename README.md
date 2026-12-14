@@ -28,6 +28,16 @@ In **Edit graph → Insert Charts**, choose **Vertical bars**, **Horizontal bars
 
 In **Edit graph → Generate Charts**, choose a chart, paste the values, and see the preview before adding it. Use **Select** to move or resize the chart. Double-click it (or choose **Edit chart data**) to edit the numbers later. Each chart has its own axes; for a clean background, turn off the sketch's grid and axes in **Axes**.
 
+### Bell curves, skewness, and kurtosis
+
+Both chart menus have a **Distribution curves** group: **Normal bell curve**, **Left-skewed**, **Right-skewed**, **High-kurtosis**, and **Low-kurtosis**.
+
+- **Insert Charts** drops in an editable curve on your sketch. Drag its outline to move it, or drag a corner handle to resize it. Recolor it like any other shape.
+- **Generate Charts** plots a probability density from the **mean** and **standard deviation** you enter, without requiring raw data. It has a live preview and its own axes. Choose **Edit chart data** to change those parameters later.
+- The skew labels refer to tail direction. The kurtosis presets illustrate heavier versus lighter tails at the same standard deviation; they use a standardized Student’s t distribution (5 degrees of freedom) and a bounded biweight distribution, respectively. The preview shows four standard deviations on either side of the mean.
+
+
+
 | Chart | What to enter |
 | --- | --- |
 | Vertical and horizontal bars, pie | One category and value per line, e.g. `Stocks, 60`. Pie values must be nonnegative. |

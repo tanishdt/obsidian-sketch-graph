@@ -8,10 +8,73 @@ const COLORS = { ink: 'var(--text-normal)', blue: '#3b82f6', red: '#ef4444', gre
 
 const uid = () => Math.random().toString(36).slice(2, 9);
 
+const DISTRIBUTIONS = {
+  normal: ['Normal bell curve', 'Symmetric normal distribution'],
+  skewLeft: ['Left-skewed curve', 'Longer left tail (negative skew)'],
+  skewRight: ['Right-skewed curve', 'Longer right tail (positive skew)'],
+  highKurtosis: ['High-kurtosis curve', 'Heavier tails than normal (Student’s t, 5 degrees of freedom)'],
+  lowKurtosis: ['Low-kurtosis curve', 'Lighter tails than normal (bounded biweight distribution)'],
+};
+const isDistribution = (kind) => Object.hasOwn(DISTRIBUTIONS, kind);
+const DISTRIBUTION_RANGE = 4;
+const DISTRIBUTION_TOP = .8;
+const normalPDF = (z) => Math.exp(-z * z / 2) / Math.sqrt(2 * Math.PI);
+
+// Normal CDF approximation, with absolute error below 8e-8.
+function normalCDF(z) {
+  const v = Math.abs(z);
+  const t = 1 / (1 + .2316419 * v);
+  const tail = normalPDF(v) * t * (.319381530 + t * (-.356563782 + t *
+    (1.781477937 + t * (-1.821255978 + t * 1.330274429))));
+  return z < 0 ? tail : 1 - tail;
+}
+
+/* All five densities below have mean 0 and variance 1. */
+function distributionDensity(kind, z) {
+  if (kind === 'normal') return normalPDF(z);
+  if (kind === 'highKurtosis') return 8 / (3 * Math.PI * Math.sqrt(3)) * (1 + z * z / 3) ** -3;
+  if (kind === 'lowKurtosis') return 15 / (16 * Math.sqrt(7)) * Math.max(0, 1 - z * z / 7) ** 2;
+  const alpha = kind === 'skewLeft' ? -5 : 5;
+  const originalMean = (alpha / Math.hypot(1, alpha)) * Math.sqrt(2 / Math.PI);
+  const originalSD = Math.sqrt(1 - originalMean * originalMean);
+  const u = originalMean + originalSD * z;
+  return 2 * originalSD * normalPDF(u) * normalCDF(alpha * u);
+}
+
+function distributionSamples(kind) {
+  return Array.from({ length: 161 }, (_, i) => {
+    const z = DISTRIBUTION_RANGE * (i / 80 - 1);
+    return [z, distributionDensity(kind, z)];
+  });
+}
+
+function distributionSpec(chart) {
+  const number = (value) => {
+    const text = String(value ?? '').trim();
+    const n = Number(text);
+    if (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(text) || !Number.isFinite(n)) {
+      throw new Error('Enter a finite mean and standard deviation.');
+    }
+    return n;
+  };
+  const mean = number(chart.mean), spread = number(chart.spread);
+  if (spread <= 0) throw new Error('Standard deviation must be greater than zero.');
+  if (spread < 1e-12 || spread > 1e12 || Math.abs(mean) > 1e12 ||
+      spread < Math.abs(mean) * Number.EPSILON * 256) {
+    throw new Error('Choose a smaller mean or a usable standard deviation (1e-12 to 1e12).');
+  }
+  return { mean, spread };
+}
+
+function densityPath(samples, x, y) {
+  return samples.map(([z, d], i) => (i ? 'L' : 'M') + x(z).toFixed(3) + ',' + y(d).toFixed(3)).join(' ');
+}
+
 const CHART_TEMPLATES = {
   bar: 'Vertical bars',
   horizontal: 'Horizontal bars',
   histogram: 'Histogram',
+  ...Object.fromEntries(Object.entries(DISTRIBUTIONS).map(([kind, [name]]) => [kind, name])),
 };
 
 /* The bars are normal graph rectangles, not a chart that recalculates when edited. */
@@ -20,6 +83,10 @@ function chartTemplate(kind, view, color) {
   const { xmin, xmax, ymin, ymax } = view;
   const x = (t) => xmin * (1 - t) + xmax * t;
   const y = (t) => ymin * (1 - t) + ymax * t;
+  if (isDistribution(kind)) return [{
+    type: 'distribution', preset: kind, id: uid(), color, label: '',
+    a: { x: x(.1), y: y(.14) }, b: { x: x(.9), y: y(.9) },
+  }];
   const baseline = (min, max) => min <= 0 && max > 0 && -min / (max - min) <= 0.25 ? 0 : min;
   const horizontal = kind === 'horizontal';
   const histogram = kind === 'histogram';
@@ -144,6 +211,8 @@ const CHARTS = {
   scatter: ['Scatter plot', 'X, Y (one numeric pair per line)', '1, 3\n2, 2\n3, 6\n4, 5\n5, 8', 'X', 'Y'],
   box: ['Box plot', 'Raw numbers separated by commas, spaces, or newlines', '2, 3, 3, 4, 5, 5, 6, 7, 9, 18', 'Value', ''],
   pie: ['Pie chart', 'Category, nonnegative value (one pair per line)', 'A, 30\nB, 50\nC, 20', '', ''],
+  ...Object.fromEntries(Object.entries(DISTRIBUTIONS).map(([kind, [name, help]]) =>
+    [kind, [name, help, '', 'Value', 'Probability density']])),
 };
 const isChart = (it) => it?.type === 'chart';
 const grouped = (kind) => ['histogram', 'polygon', 'cumulative'].includes(kind);
@@ -207,9 +276,12 @@ function statBox(values) {
   return { q1, mid, q3, min: keep[0] ?? q1, max: keep.at(-1) ?? q3, outliers: xs.filter((n) => n < fence1 || n > fence3) };
 }
 function statDraw(parent, chart, box, color = COLORS.blue, selected = false, dashed = false) {
-  let data;
+  let data, distribution;
   const kind = chart?.kind;
-  try { data = statData(kind, chart?.raw, chart?.bins); } catch { return; }
+  try {
+    if (isDistribution(kind)) distribution = distributionSpec(chart);
+    else data = statData(kind, chart?.raw, chart?.bins);
+  } catch { return; }
   const title = String(chart.title || CHARTS[kind][0]);
   const svg = el(parent, 'svg', { x: box.x, y: box.y, width: box.w, height: box.h,
     viewBox: '0 0 520 320', role: 'img', 'aria-label': title, class: 'sg-stat-tile' });
@@ -221,6 +293,36 @@ function statDraw(parent, chart, box, color = COLORS.blue, selected = false, das
   const tip = (node, s) => el(node, 'title', {}, s);
   const stroke = { stroke: color, 'stroke-width': 2.5 };
   const series = ['blue', 'orange', 'green', 'purple', 'red'].map((key) => COLORS[key]);
+  if (distribution) {
+    const { mean, spread } = distribution;
+    const left = 76, right = 490, top = 52, bottom = 246;
+    const x = (z) => left + (z / DISTRIBUTION_RANGE + 1) * (right - left) / 2;
+    const y = (d) => bottom - d / DISTRIBUTION_TOP * (bottom - top);
+    const axes = { class: 'sg-stat-axis' };
+    for (const d of [0, .2, .4, .6, .8]) {
+      line(left, y(d), right, y(d), { class: 'sg-stat-grid' });
+      label(left - 6, y(d) + 4, statFormat(d / spread), 'end');
+    }
+    const tickValues = [-4, -2, 0, 2, 4].map((z) => mean + z * spread);
+    let precision = 5;
+    while (precision < 15 &&
+      new Set(tickValues.map((v) => Number(v.toPrecision(precision)))).size < tickValues.length) precision++;
+    tickValues.forEach((v, i) => {
+      const pos = x(i * 2 - 4);
+      line(pos, bottom, pos, bottom + 4, axes);
+      label(pos, bottom + 18, String(+v.toPrecision(precision)));
+    });
+    const d = densityPath(distributionSamples(kind), x, y);
+    el(svg, 'path', { d: d + ' L' + right + ',' + bottom + ' L' + left + ',' + bottom + ' Z',
+      fill: color, 'fill-opacity': .13, 'pointer-events': 'none' });
+    line(x(0), top, x(0), bottom, { class: 'sg-stat-grid', 'stroke-dasharray': '4 4' });
+    el(svg, 'path', { d, fill: 'none', ...stroke, 'stroke-linecap': 'round',
+      'stroke-linejoin': 'round', 'stroke-dasharray': dashed ? '7 5' : 'none', 'data-distribution': kind });
+    line(left, top, left, bottom, axes); line(left, bottom, right, bottom, axes);
+    if (chart.x) label((left + right) / 2, 294, shorten(chart.x, 50));
+    if (chart.y) label(14, 149, shorten(chart.y, 30), 'middle', 'sg-stat-text', { transform: 'rotate(-90 14 149)' });
+    return;
+  }
   if (kind === 'pie') {
     const parts = data.filter(([, n]) => n > 0);
     const total = parts.reduce((n, p) => n + p[1], 0);
@@ -327,7 +429,7 @@ function statDraw(parent, chart, box, color = COLORS.blue, selected = false, das
   }
 }
 
-const isShape = (it) => !!it && (isChart(it) || SHAPES.some(([type]) => type === it.type));
+const isShape = (it) => !!it && (isChart(it) || it.type === 'distribution' || SHAPES.some(([type]) => type === it.type));
 const DEFAULT_LABEL_SIZE = 15;
 const MIN_FONT_SIZE = 8, MAX_FONT_SIZE = 72;
 const clampFontSize = (n) => Math.min(MAX_FONT_SIZE, Math.max(MIN_FONT_SIZE, Math.round(n)));
@@ -463,6 +565,15 @@ function draw(svg, data, selected = []) {
       if (isChart(it)) {
         el(g, 'rect', { x, y, width: w, height: h, fill: 'transparent', 'aria-hidden': 'true' });
         statDraw(g, it.chart, { x, y, w, h }, color, selected.includes(it.id), it.dashed);
+      } else if (it.type === 'distribution') {
+        if (isDistribution(it.preset)) {
+          const d = densityPath(distributionSamples(it.preset),
+            (z) => x + (z / DISTRIBUTION_RANGE + 1) * w / 2,
+            (v) => y + h * (1 - v / DISTRIBUTION_TOP));
+          el(g, 'path', { d, class: 'sg-hit' });
+          el(g, 'path', { d, class: 'sg-stroke', 'data-distribution': it.preset,
+            style: `stroke:${color}` + (it.dashed ? ';stroke-dasharray:7 6' : '') });
+        }
       } else if (isVenn(it)) {
         const circles = vennLayout({ x, y, w, h }, it.type);
         for (const { cx, cy, r, color: setColor } of circles) {
@@ -603,7 +714,11 @@ class GraphEditor extends Modal {
     this.chartMenu = h(bar, 'select', 'sg-chart-menu');
     this.chartMenu.setAttribute('aria-label', 'Generate Charts');
     h(this.chartMenu, 'option', '', 'Generate Charts').value = '';
-    for (const [id, info] of Object.entries(CHARTS)) h(this.chartMenu, 'option', '', info[0]).value = id;
+    for (const [id, info] of Object.entries(CHARTS)) {
+      if (!isDistribution(id)) h(this.chartMenu, 'option', '', info[0]).value = id;
+    }
+    const generateCurves = h(this.chartMenu, 'optgroup'); generateCurves.label = 'Distribution curves';
+    for (const [id, [name]] of Object.entries(DISTRIBUTIONS)) h(generateCurves, 'option', '', name).value = id;
     this.chartMenu.addEventListener('change', () => {
       const kind = this.chartMenu.value;
       if (kind) { this.commitInput(); this.openChart(kind); }
@@ -611,9 +726,13 @@ class GraphEditor extends Modal {
     });
     this.insertChartMenu = h(bar, 'select', 'sg-chart-menu');
     this.insertChartMenu.setAttribute('aria-label', 'Insert Charts');
-    this.insertChartMenu.title = 'Insert a starter chart with draggable and resizable bars';
+    this.insertChartMenu.title = 'Insert draggable and resizable bars or a distribution curve';
     h(this.insertChartMenu, 'option', '', 'Insert Charts').value = '';
-    for (const [id, name] of Object.entries(CHART_TEMPLATES)) h(this.insertChartMenu, 'option', '', name).value = id;
+    for (const [id, name] of Object.entries(CHART_TEMPLATES)) {
+      if (!isDistribution(id)) h(this.insertChartMenu, 'option', '', name).value = id;
+    }
+    const insertCurves = h(this.insertChartMenu, 'optgroup'); insertCurves.label = 'Distribution curves';
+    for (const [id, [name]] of Object.entries(DISTRIBUTIONS)) h(insertCurves, 'option', '', name).value = id;
     this.insertChartMenu.addEventListener('change', () => {
       const kind = this.insertChartMenu.value;
       this.insertChartMenu.value = '';
@@ -754,14 +873,18 @@ class GraphEditor extends Modal {
     const y = makeField('Y axis', 'input'); y.type = 'text'; y.maxLength = 60;
     const bins = makeField('Bins (blank = Auto)', 'input'); bins.type = 'number'; bins.min = 1; bins.max = 40; bins.step = 1;
     const raw = makeField('Data', 'textarea', 'sg-chart-wide'); raw.rows = 5; raw.maxLength = 40000; raw.spellcheck = false;
+    const mean = makeField('Mean', 'input'); mean.type = 'number'; mean.step = 'any';
+    const spread = makeField('Standard deviation', 'input'); spread.type = 'number'; spread.step = 'any';
     const help = h(fields, 'div', 'sg-chart-help sg-chart-wide');
     const display = h(grid, 'div', 'sg-chart-preview');
     const preview = el(display, 'svg', { viewBox: '0 0 520 320', class: 'sg-svg', 'aria-label': 'Live chart preview' });
     const foot = h(panel, 'div', 'sg-chart-controls');
     const error = h(foot, 'span', 'sg-chart-error'); error.setAttribute('aria-live', 'polite');
     const apply = h(foot, 'button', 'mod-cta', 'Add chart'); apply.type = 'submit';
-    this.chartForm = { panel, raw, title, x, y, bins, preview, error, help, apply };
-    const read = () => ({ kind: this.chartDraft.kind, title: title.value.trim(), x: x.value.trim(), y: y.value.trim(), bins: bins.value.trim(), raw: raw.value.trim() });
+    this.chartForm = { panel, raw, title, x, y, bins, mean, spread, preview, error, help, apply };
+    const read = () => ({ kind: this.chartDraft.kind, title: title.value.trim(), x: x.value.trim(), y: y.value.trim(),
+      ...(isDistribution(this.chartDraft.kind) ? { mean: mean.value.trim(), spread: spread.value.trim() }
+        : { bins: bins.value.trim(), raw: raw.value.trim() }) });
     panel.addEventListener('input', () => this.chartPreview(read()));
     panel.addEventListener('submit', (event) => {
       event.preventDefault();
@@ -804,15 +927,20 @@ class GraphEditor extends Modal {
     const m = this.item(id)?.chart || { kind, raw: def[2], title: def[0], x: def[3], y: def[4], bins: '' };
     this.chartDraft = { kind, id };
     f.title.value = m.title || ''; f.x.value = m.x || ''; f.y.value = m.y || '';
-    f.bins.value = m.bins || ''; f.raw.value = m.raw;
+    const distribution = isDistribution(kind);
+    f.bins.value = m.bins || ''; f.raw.value = m.raw || '';
+    f.mean.value = m.mean ?? '0'; f.spread.value = m.spread ?? '1';
+    f.mean.parentElement.hidden = f.spread.parentElement.hidden = !distribution;
+    f.raw.parentElement.hidden = distribution;
     f.bins.parentElement.hidden = !grouped(kind);
     f.x.parentElement.hidden = kind === 'pie';
     f.y.parentElement.hidden = ['pie', 'box'].includes(kind);
-    f.help.textContent = def[1] + (univariate(kind) ? '.' : '. Tabs from a spreadsheet also work. Leave out the header row.');
+    f.help.textContent = def[1] + (distribution ? '. Preview spans ±4 standard deviations from the mean.'
+      : univariate(kind) ? '.' : '. Tabs from a spreadsheet also work. Leave out the header row.');
     f.apply.textContent = id ? 'Apply changes' : 'Add chart';
     f.panel.hidden = false;
-    this.chartPreview(m);
-    f.raw.focus();
+    this.chartPreview(distribution ? { ...m, mean: f.mean.value, spread: f.spread.value } : m);
+    (distribution ? f.mean : f.raw).focus();
     f.panel.scrollIntoView({ block: 'nearest' });
   }
 
@@ -825,7 +953,8 @@ class GraphEditor extends Modal {
     const f = this.chartForm;
     f.preview.textContent = '';
     try {
-      statData(model.kind, model.raw, model.bins);
+      if (isDistribution(model.kind)) distributionSpec(model);
+      else statData(model.kind, model.raw, model.bins);
       const existing = this.item(this.chartDraft.id);
       const color = existing?.color || (this.color === 'ink' ? 'blue' : this.color);
       statDraw(f.preview, model, { x: 0, y: 0, w: 520, h: 320 }, COLORS[color] || COLORS.blue, false, !!existing?.dashed);
@@ -1572,4 +1701,4 @@ class SketchGraphPlugin extends Plugin {
 }
 
 module.exports = SketchGraphPlugin;
-module.exports.internals = { GraphEditor, removeBlock, duplicateBlock, replaceBlock, parse, serialize, block, blank, statData, histogramBins, statBox, fontSizeOf, supportsFontSize };
+module.exports.internals = { GraphEditor, removeBlock, duplicateBlock, replaceBlock, parse, serialize, block, blank, statData, histogramBins, statBox, distributionDensity, distributionSpec, fontSizeOf, supportsFontSize };
