@@ -105,3 +105,7 @@ Tanish Vijayvargiya, [tanish.digital](https://tanish.digital)
 ## Usage guide
 
 [Draw and label graphs](https://tools.tanish.digital/blog/obsidian/obsidian-sketch-graph/draw-and-label-graphs/). Walks through building and labeling a graph in a note.
+
+## Reuse and attribution
+
+This plugin was created by [Tanish Vijay](https://tanish.digital/). If you receive permission to reuse or redistribute the code, credit Tanish Vijay and retain existing copyright notices. This attribution notice does not grant permission to reuse or redistribute the code.
