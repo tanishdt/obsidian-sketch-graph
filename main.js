@@ -106,7 +106,201 @@ const SHAPES = [
   ['venn2', 'Venn diagram (2 sets)', 'b'], ['venn3', 'Venn diagram (3 sets)', 'n'],
 ];
 const isVenn = (it) => it?.type === 'venn2' || it?.type === 'venn3';
-const isShape = (it) => !!it && SHAPES.some(([type]) => type === it.type);
+
+const CHARTS = {
+  bar: ['Bar chart', 'Category, value (one pair per line)', 'A, 12\nB, 7\nC, 15\nD, -3', 'Category', 'Value'],
+  horizontal: ['Horizontal bar', 'Category, value (one pair per line)', 'A, 12\nB, 7\nC, 15\nD, -3', 'Value', 'Category'],
+  histogram: ['Histogram', 'Raw numbers separated by commas, spaces, or newlines', '2, 3, 3, 4, 5, 5, 5, 6, 7, 9, 10', 'Value', 'Frequency'],
+  polygon: ['Frequency polygon', 'Raw numbers separated by commas, spaces, or newlines', '2, 3, 3, 4, 5, 5, 5, 6, 7, 9, 10', 'Bin midpoint', 'Frequency'],
+  cumulative: ['Ogive (cumulative frequency)', 'Raw numbers separated by commas, spaces, or newlines', '2, 3, 3, 4, 5, 5, 5, 6, 7, 9, 10', 'Bin boundary', 'Cumulative count'],
+  line: ['Line chart', 'X, Y (one numeric pair per line)', '1, 4\n2, 8\n3, 6\n4, 12\n5, 9', 'X', 'Y'],
+  scatter: ['Scatter plot', 'X, Y (one numeric pair per line)', '1, 3\n2, 2\n3, 6\n4, 5\n5, 8', 'X', 'Y'],
+  box: ['Box plot', 'Raw numbers separated by commas, spaces, or newlines', '2, 3, 3, 4, 5, 5, 6, 7, 9, 18', 'Value', ''],
+  pie: ['Pie chart', 'Category, nonnegative value (one pair per line)', 'A, 30\nB, 50\nC, 20', '', ''],
+};
+const isChart = (it) => it?.type === 'chart';
+const grouped = (kind) => ['histogram', 'polygon', 'cumulative'].includes(kind);
+const univariate = (kind) => grouped(kind) || kind === 'box';
+const categorical = (kind) => ['bar', 'horizontal', 'pie'].includes(kind);
+const statFormat = (v) => String(+Number(v).toPrecision(5));
+const shorten = (s, n) => { const chars = Array.from(String(s)); return chars.length > n ? chars.slice(0, n - 1).join('') + '…' : chars.join(''); };
+function statData(kind, raw, bins) {
+  if (!Object.hasOwn(CHARTS, kind)) throw new Error('Choose a chart type.');
+  const source = String(raw ?? '').trim();
+  if (!source || source.length > 40000) throw new Error('Enter data (maximum 40,000 characters).');
+  const number = (value) => {
+    const text = value.trim(), n = Number(text);
+    if (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(text) || !Number.isFinite(n) || Math.abs(n) > 1e100) throw new Error('Use finite numbers without currency signs, %, or thousands separators.');
+    return n;
+  };
+  if (univariate(kind)) {
+    const xs = source.split(/[\s,;]+/).map(number);
+    if (xs.length > 2000) throw new Error('Enter up to 2,000 observations.');
+    if (grouped(kind) && String(bins ?? '').trim() && (!/^\d+$/.test(String(bins).trim()) || +bins < 1 || +bins > 40)) throw new Error('Bins must be a whole number from 1 to 40, or blank for Auto.');
+    return xs;
+  }
+  const lines = source.split(/\r?\n/).filter((x) => x.trim());
+  const limit = kind === 'pie' ? 12 : categorical(kind) ? 50 : 500;
+  if (lines.length > limit) throw new Error('Enter up to ' + limit + ' rows for this chart.');
+  const pairs = lines.map((row, i) => {
+    const sep = row.includes('\t') ? '\t' : ',';
+    const last = row.lastIndexOf(sep);
+    if (last < 0 || !row.slice(0, last).trim()) throw new Error('Row ' + (i + 1) + ' needs two entries.');
+    const first = row.slice(0, last).trim();
+    let second;
+    try { second = number(row.slice(last + 1)); }
+    catch { throw new Error('Row ' + (i + 1) + ': enter a numeric value without %, currency signs, or thousands separators.'); }
+    return [categorical(kind) ? first : number(first), second];
+  });
+  if (kind === 'pie' && (pairs.some(([, n]) => n < 0) || !pairs.some(([, n]) => n > 0))) throw new Error('Pie values must be nonnegative, with at least one above zero.');
+  if (kind === 'line' && pairs.length < 2) throw new Error('Enter at least two points for a line.');
+  return pairs;
+}
+
+function histogramBins(values, requested) {
+  let lo = Math.min(...values), hi = Math.max(...values);
+  let count = requested || Math.min(20, Math.ceil(Math.sqrt(values.length)));
+  if (lo === hi) { const bump = Math.max(0.5, Math.abs(lo) * .05); lo -= bump; hi += bump; if (!requested) count = 1; }
+  const width = (hi - lo) / count;
+  const bins = Array.from({ length: count }, (_, i) => ({ lo: lo + width * i, hi: i + 1 === count ? hi : lo + width * (i + 1), n: 0 }));
+  for (const n of values) {
+    const rel = (n - lo) / (hi - lo) * count;
+    const edge = Math.round(rel);
+    const index = Math.abs(rel - edge) <= Number.EPSILON * count * 8 ? edge : Math.floor(rel);
+    bins[Math.min(count - 1, Math.max(0, index))].n++;
+  }
+  return bins;
+}
+function statBox(values) {
+  const xs = [...values].sort((a, b) => a - b);
+  const q = (p) => { const i = (xs.length - 1) * p, ix = Math.floor(i); return xs[ix] + (xs[Math.ceil(i)] - xs[ix]) * (i - ix); };
+  const q1 = q(.25), mid = q(.5), q3 = q(.75), iqr = q3 - q1;
+  const fence1 = q1 - 1.5 * iqr, fence3 = q3 + 1.5 * iqr;
+  const keep = xs.filter((n) => n >= fence1 && n <= fence3);
+  return { q1, mid, q3, min: keep[0] ?? q1, max: keep.at(-1) ?? q3, outliers: xs.filter((n) => n < fence1 || n > fence3) };
+}
+function statDraw(parent, chart, box, color = COLORS.blue, selected = false, dashed = false) {
+  let data;
+  const kind = chart?.kind;
+  try { data = statData(kind, chart?.raw, chart?.bins); } catch { return; }
+  const title = String(chart.title || CHARTS[kind][0]);
+  const svg = el(parent, 'svg', { x: box.x, y: box.y, width: box.w, height: box.h,
+    viewBox: '0 0 520 320', role: 'img', 'aria-label': title, class: 'sg-stat-tile' });
+  el(svg, 'rect', { x: 1, y: 1, width: 518, height: 318, rx: 12, class: selected ? 'sg-stat-card sg-stat-active' : 'sg-stat-card' });
+  const label = (x, y, str, anchor = 'middle', cls = 'sg-stat-text', attrs = {}) => el(svg, 'text', { x, y, 'text-anchor': anchor, class: cls, ...attrs }, str);
+  label(260, 27, shorten(title, 56), 'middle', 'sg-stat-title');
+  const line = (x1, y1, x2, y2, attrs = {}) => el(svg, 'line', { x1, y1, x2, y2, ...attrs });
+  const rect = (x, y, width, height, attrs = {}) => el(svg, 'rect', { x, y, width: Math.max(0,width), height: Math.max(0,height), ...attrs });
+  const tip = (node, s) => el(node, 'title', {}, s);
+  const stroke = { stroke: color, 'stroke-width': 2.5 };
+  const series = ['blue', 'orange', 'green', 'purple', 'red'].map((key) => COLORS[key]);
+  if (kind === 'pie') {
+    const parts = data.filter(([, n]) => n > 0);
+    const total = parts.reduce((n, p) => n + p[1], 0);
+    const cx = 144, cy = 170, r = 104;
+    let a = -Math.PI / 2;
+    parts.forEach(([name, n], i) => {
+      const share = n / total, to = a + share * 2 * Math.PI, fill = series[i % series.length];
+      const coords = (k) => (cx + r * Math.cos(k)) + ',' + (cy + r * Math.sin(k));
+      let shape;
+      if (parts.length === 1) shape = el(svg, 'circle', { cx, cy, r, fill });
+      else shape = el(svg, 'path', { d: 'M' + cx + ',' + cy + ' L' + coords(a) + ' A' + r + ',' + r + ' 0 ' + (share > .5 ? 1 : 0) + ' 1 ' + coords(to) + ' Z', class: 'sg-stat-slice', fill });
+      tip(shape, name + ': ' + statFormat(n));
+      const y = 62 + i * 19;
+      rect(274, y - 10, 10, 10, { fill, rx: 2 });
+      label(291, y, shorten(name, 20), 'start');
+      label(501, y, statFormat(share * 100) + '%', 'end');
+      a = to;
+    });
+    return;
+  }
+  const left = kind === 'horizontal' ? 104 : 66, right = 490, top = 50, bottom = kind === 'box' ? 242 : 246;
+  const span = (a, b) => a === b ? [a - Math.max(.5, Math.abs(a) * .05), b + Math.max(.5, Math.abs(b) * .05)] : [a, b];
+  let xd, yd, bins, boxStats;
+  if (grouped(kind)) {
+    bins = histogramBins(data, Number(chart.bins) || 0);
+    xd = [bins[0].lo, bins.at(-1).hi];
+    yd = [0, kind === 'cumulative' ? data.length : Math.max(...bins.map((b) => b.n), 1)];
+  } else if (kind === 'box') {
+    boxStats = statBox(data);
+    xd = span(Math.min(...data), Math.max(...data));
+    yd = [0, 1];
+  } else if (kind === 'bar') {
+    xd = [0, data.length]; const vs = data.map((p) => p[1]); yd = span(Math.min(0, ...vs), Math.max(0, ...vs));
+    if (vs.every((n) => n === 0)) yd = [0, 1];
+  } else if (kind === 'horizontal') {
+    yd = [0, data.length]; const vs = data.map((p) => p[1]); xd = span(Math.min(0, ...vs), Math.max(0, ...vs));
+    if (vs.every((n) => n === 0)) xd = [0, 1];
+  } else {
+    xd = span(Math.min(...data.map((p) => p[0])), Math.max(...data.map((p) => p[0])));
+    yd = span(Math.min(...data.map((p) => p[1])), Math.max(...data.map((p) => p[1])));
+  }
+  const x = (v) => left + (v - xd[0]) / (xd[1] - xd[0]) * (right - left);
+  const y = (v) => bottom - (v - yd[0]) / (yd[1] - yd[0]) * (bottom - top);
+  const grid = { class: 'sg-stat-grid' }, axes = { class: 'sg-stat-axis' };
+  line(left, bottom, right, bottom, axes);
+  if (kind !== 'box') line(left, top, left, bottom, axes);
+  const ticks = (d, integer = false) => {
+    const steps = integer ? Math.min(4, d[1]) : 4;
+    return Array.from({ length: steps + 1 }, (_, i) => {
+      const value = i === steps ? d[1] : d[0] + (d[1] - d[0]) * i / steps;
+      return integer ? Math.round(value) : value;
+    });
+  };
+  if (kind === 'bar') {
+    const step = Math.max(1, Math.ceil(data.length / 8));
+    data.forEach(([name], i) => {
+      if (i % step === 0) label(x(i + .5), bottom + 17, shorten(name, Math.max(3, Math.floor(64 / Math.min(8, data.length)))));
+    });
+  } else for (const value of ticks(xd)) {
+    const px = x(value);
+    if (Number.isFinite(px)) {
+      line(px, bottom, px, bottom + 4, axes);
+      label(px, bottom + 17, statFormat(value));
+    }
+  }
+  if (kind === 'horizontal') {
+    const step = Math.max(1, Math.ceil(data.length / 12));
+    data.forEach(([name], i) => { if (i % step === 0) label(left - 7, y(data.length - i - .5) + 4, shorten(name, 13), 'end'); });
+  } else if (kind !== 'box') for (const value of ticks(yd, grouped(kind))) {
+    line(left, y(value), right, y(value), grid);
+    label(left - 7, y(value) + 4, statFormat(value), 'end');
+  }
+  if (chart.x) label((left + right) / 2, 294, shorten(chart.x, 50));
+  if (chart.y) {
+    const cy = (top + bottom) / 2;
+    label(16, cy, shorten(chart.y, 30), 'middle', 'sg-stat-text', { transform: 'rotate(-90 16 ' + cy + ')' });
+  }
+  const fill = { fill: color, 'fill-opacity': .68 };
+  if (kind === 'bar') {
+    line(left, y(0), right, y(0), axes);
+    data.forEach(([name, n], i) => tip(rect(x(i + .12), Math.min(y(0), y(n)), x(i + .88) - x(i + .12), Math.abs(y(n) - y(0)), fill), name + ': ' + statFormat(n)));
+  } else if (kind === 'horizontal') {
+    line(x(0), top, x(0), bottom, axes);
+    data.forEach(([name, n], i) => { const k = data.length - i; tip(rect(Math.min(x(0), x(n)), y(k - .12), Math.abs(x(n) - x(0)), y(k - .88) - y(k - .12), fill), name + ': ' + statFormat(n)); });
+  } else if (kind === 'histogram') {
+    bins.forEach((b, i) => tip(rect(x(b.lo), y(b.n), x(b.hi) - x(b.lo), y(0) - y(b.n), { ...fill, class: 'sg-stat-bin' }), '[' + statFormat(b.lo) + ', ' + statFormat(b.hi) + (i === bins.length - 1 ? ']' : ')') + ': ' + b.n));
+  } else if (kind === 'box') {
+    const b = boxStats, my = (top + bottom) / 2;
+    line(x(b.min), my, x(b.max), my, stroke);
+    for (const v of [b.min, b.max]) line(x(v), my - 11, x(v), my + 11, stroke);
+    tip(rect(x(b.q1), my - 26, x(b.q3) - x(b.q1), 52, { ...fill, ...stroke }), 'Q1 ' + statFormat(b.q1) + ' • Median ' + statFormat(b.mid) + ' • Q3 ' + statFormat(b.q3));
+    line(x(b.mid), my - 26, x(b.mid), my + 26, stroke);
+    for (const v of b.outliers) tip(el(svg,'circle',{cx:x(v),cy:my,r:3.5,fill:color}), 'Outlier: ' + statFormat(v));
+  } else {
+    let points = data;
+    if (kind === 'polygon') points = bins.map((b) => [(b.lo + b.hi) / 2, b.n]);
+    if (kind === 'cumulative') {
+      let running = 0;
+      points = [[bins[0].lo, 0], ...bins.map((b) => [b.hi, running += b.n])];
+    }
+    if (kind === 'line') points = [...points].sort((a, b) => a[0] - b[0]);
+    if (kind !== 'scatter') el(svg, 'polyline', { points: points.map(([a,b]) => x(a) + ',' + y(b)).join(' '), fill: 'none', ...stroke, 'stroke-dasharray': dashed ? '7 5' : 'none', 'stroke-linejoin': 'round' });
+    for (const [a,b] of points) tip(el(svg, 'circle', { cx: x(a), cy: y(b), r: kind === 'scatter' ? 4.2 : 3.4, fill: color }), statFormat(a) + ', ' + statFormat(b));
+  }
+}
+
+const isShape = (it) => !!it && (isChart(it) || SHAPES.some(([type]) => type === it.type));
 const shapePoint = ({ x, y }) => ({ x, y }); // Snaps when placed, without attaching to a different object.
 
 function shapeCorner(view, type, a, b) {
@@ -231,7 +425,10 @@ function draw(svg, data, selected = []) {
       if (!it.a || !it.b || ![it.a.x, it.a.y, it.b.x, it.b.y].every(Number.isFinite)) continue;
       const { x, y, w, h } = shapeBounds(s, it.a, it.b);
       const cx = x + w / 2, cy = y + h / 2;
-      if (isVenn(it)) {
+      if (isChart(it)) {
+        el(g, 'rect', { x, y, width: w, height: h, fill: 'transparent', 'aria-hidden': 'true' });
+        statDraw(g, it.chart, { x, y, w, h }, color, single, it.dashed);
+      } else if (isVenn(it)) {
         const circles = vennLayout({ x, y, w, h }, it.type);
         for (const { cx, cy, r, color: setColor } of circles) {
           const paint = it.color && it.color !== 'ink' ? color : COLORS[setColor];
@@ -366,6 +563,23 @@ class GraphEditor extends Modal {
       this.focusStage();
     });
 
+    this.chartMenu = h(bar, 'select', 'sg-chart-menu');
+    this.chartMenu.setAttribute('aria-label', 'Chart type');
+    h(this.chartMenu, 'option', '', 'Charts').value = '';
+    for (const [id, info] of Object.entries(CHARTS)) h(this.chartMenu, 'option', '', info[0]).value = id;
+    this.chartMenu.addEventListener('change', () => {
+      const kind = this.chartMenu.value;
+      if (kind) { this.commitInput(); this.openChart(kind); }
+      this.chartMenu.value = '';
+    });
+    this.editChartButton = h(bar, 'button', 'sg-chart-edit', 'Edit chart data');
+    this.editChartButton.type = 'button';
+    this.editChartButton.hidden = true;
+    this.editChartButton.addEventListener('click', () => {
+      const [item] = this.chosen();
+      if (isChart(item)) this.openChart(item.chart?.kind, item.id);
+    });
+
     const bar2 = h(root, 'div', 'sg-bar');
     this.swatches = {};
     for (const c in COLORS) {
@@ -393,6 +607,7 @@ class GraphEditor extends Modal {
     field('axes', 'Axes', 'checkbox');
     field('grid', 'Grid', 'checkbox'); field('numbers', 'Numbers', 'checkbox');
 
+    this.makeChartForm(root, h);
     this.stage = h(root, 'div', 'sg-stage');
     this.stage.tabIndex = -1;
     this.svg = el(this.stage, 'svg', { class: 'sg-svg sg-edit' });
@@ -439,6 +654,92 @@ class GraphEditor extends Modal {
     this.focusStage();
   }
 
+
+  makeChartForm(root, h) {
+    const panel = h(root, 'form', 'sg-chart-form');
+    panel.hidden = true;
+    const head = h(panel, 'div', 'sg-chart-head', 'Chart settings');
+    const close = h(head, 'button', '', 'Cancel');
+    close.type = 'button';
+    close.addEventListener('click', () => this.closeChart());
+    const grid = h(panel, 'div', 'sg-chart-layout');
+    const fields = h(grid, 'div', 'sg-chart-fields');
+    const makeField = (name, tag, cls = '') => h(h(fields, 'label', cls, name), tag);
+    const title = makeField('Title', 'input'); title.type = 'text'; title.maxLength = 100;
+    const x = makeField('X axis', 'input'); x.type = 'text'; x.maxLength = 60;
+    const y = makeField('Y axis', 'input'); y.type = 'text'; y.maxLength = 60;
+    const bins = makeField('Bins (blank = Auto)', 'input'); bins.type = 'number'; bins.min = 1; bins.max = 40; bins.step = 1;
+    const raw = makeField('Data', 'textarea', 'sg-chart-wide'); raw.rows = 5; raw.maxLength = 40000; raw.spellcheck = false;
+    const help = h(fields, 'div', 'sg-chart-help sg-chart-wide');
+    const display = h(grid, 'div', 'sg-chart-preview');
+    const preview = el(display, 'svg', { viewBox: '0 0 520 320', class: 'sg-svg', 'aria-label': 'Live chart preview' });
+    const foot = h(panel, 'div', 'sg-chart-controls');
+    const error = h(foot, 'span', 'sg-chart-error'); error.setAttribute('aria-live', 'polite');
+    const apply = h(foot, 'button', 'mod-cta', 'Add chart'); apply.type = 'submit';
+    this.chartForm = { panel, raw, title, x, y, bins, preview, error, help, apply };
+    const read = () => ({ kind: this.chartDraft.kind, title: title.value.trim(), x: x.value.trim(), y: y.value.trim(), bins: bins.value.trim(), raw: raw.value.trim() });
+    panel.addEventListener('input', () => this.chartPreview(read()));
+    panel.addEventListener('submit', (event) => {
+      event.preventDefault();
+      if (!this.chartDraft) return;
+      const model = read();
+      if (!this.chartPreview(model)) return;
+      const existing = this.item(this.chartDraft.id);
+      if (existing) {
+        if (JSON.stringify(existing.chart) !== JSON.stringify(model)) { this.checkpoint(); existing.chart = model; }
+        this.selected = [existing.id];
+      } else {
+        const s = scales(this.data.view);
+        if (this.color === 'ink') this.color = 'blue';
+        const count = this.data.items.filter(isChart).length;
+        const shift = (count % 5) * 9;
+        const it = this.add({ type: 'chart', chart: model, a: { x: s.ix(106 + shift), y: s.iy(67 + shift) },
+          b: { x: s.ix(614 + shift), y: s.iy(391 + shift) }, label: '' });
+        this.selected = [it.id];
+      }
+      this.closeChart(); this.render();
+    });
+  }
+
+  openChart(kind, id = null) {
+    const def = CHARTS[kind];
+    if (!def) return;
+    this.setTool('select');
+    const f = this.chartForm;
+    const m = this.item(id)?.chart || { kind, raw: def[2], title: def[0], x: def[3], y: def[4], bins: '' };
+    this.chartDraft = { kind, id };
+    f.title.value = m.title || ''; f.x.value = m.x || ''; f.y.value = m.y || '';
+    f.bins.value = m.bins || ''; f.raw.value = m.raw;
+    f.bins.parentElement.hidden = !grouped(kind);
+    f.x.parentElement.hidden = kind === 'pie';
+    f.y.parentElement.hidden = ['pie', 'box'].includes(kind);
+    f.help.textContent = def[1] + (univariate(kind) ? '.' : '. Tabs from a spreadsheet also work. Leave out the header row.');
+    f.apply.textContent = id ? 'Apply changes' : 'Add chart';
+    f.panel.hidden = false;
+    this.chartPreview(m);
+    f.raw.focus();
+    f.panel.scrollIntoView({ block: 'nearest' });
+  }
+
+  closeChart() {
+    this.chartForm.panel.hidden = true; this.chartDraft = null; this.chartMenu.value = '';
+    this.focusStage();
+  }
+
+  chartPreview(model) {
+    const f = this.chartForm;
+    f.preview.textContent = '';
+    try {
+      statData(model.kind, model.raw, model.bins);
+      const existing = this.item(this.chartDraft.id);
+      const color = existing?.color || (this.color === 'ink' ? 'blue' : this.color);
+      statDraw(f.preview, model, { x: 0, y: 0, w: 520, h: 320 }, COLORS[color] || COLORS.blue, false, !!existing?.dashed);
+      f.error.textContent = ''; f.apply.disabled = false; return true;
+    } catch (err) {
+      f.error.textContent = err.message; f.apply.disabled = true; return false;
+    }
+  }
+
   onClose() {
     this.commitInput();
     if (isPath(this.draft)) this.finishPath(false);
@@ -448,6 +749,7 @@ class GraphEditor extends Modal {
   }
 
   setTool(t) {
+    if (this.chartDraft) this.closeChart();
     if (isPath(this.draft)) this.finishPath(false);
     this.tool = t; this.draft = null;
     if (t !== 'select') this.selected = [];
@@ -744,6 +1046,7 @@ class GraphEditor extends Modal {
   rename(id) {
     const it = this.item(id);
     if (!it) return;
+    if (isChart(it)) return this.openChart(it.chart?.kind, it.id);
     const node = this.svg.querySelector(`[data-id="${id}"]`);
     let x, y;
     const label = node && node.querySelector('[data-label]');
@@ -798,6 +1101,7 @@ class GraphEditor extends Modal {
 
   /* Esc: end the shape being drawn (staying in the tool), then clear selection, then Select mode, then close. */
   escape() {
+    if (this.chartDraft) return this.closeChart();
     if (this.input) return this.commitInput(false);
     if (isPath(this.draft)) return this.finishPath(false);
     if (this.draft || this.selected.length) { this.draft = null; this.drag = null; this.selected = []; return this.render(); }
@@ -807,6 +1111,10 @@ class GraphEditor extends Modal {
 
   key(e) {
     const stop = () => { e.preventDefault(); e.stopPropagation(); };
+    if (this.chartDraft && this.chartForm.panel.contains(e.target)) {
+      if (e.key === 'Escape') { stop(); this.closeChart(); }
+      return;
+    }
     if (this.input) {
       if (e.key === 'Enter' && !e.shiftKey) { stop(); this.commitInput(); }
       else if (e.key === 'Escape') { stop(); this.commitInput(false); }
@@ -854,7 +1162,9 @@ class GraphEditor extends Modal {
     for (const c in this.swatches) this.swatches[c].classList.toggle('sg-on', c === this.color);
     this.dashButton.classList.toggle('sg-on', this.dashed);
     this.snapButton.classList.toggle('sg-on', this.snap);
-    this.status.textContent = HINTS[this.tool];
+    const chartSelected = this.selected.length === 1 && isChart(this.item(this.selected[0]));
+    this.editChartButton.hidden = !chartSelected;
+    this.status.textContent = chartSelected ? 'Drag to move, use corners to resize. Edit chart data to change the values.' : HINTS[this.tool];
   }
 }
 
@@ -1064,4 +1374,4 @@ class SketchGraphPlugin extends Plugin {
 }
 
 module.exports = SketchGraphPlugin;
-module.exports.internals = { GraphEditor, removeBlock, duplicateBlock, replaceBlock, parse, serialize, block, blank };
+module.exports.internals = { GraphEditor, removeBlock, duplicateBlock, replaceBlock, parse, serialize, block, blank, statData, histogramBins, statBox };

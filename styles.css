@@ -44,3 +44,29 @@
 
 .sg-venn-fill { fill-opacity: .16; pointer-events: none; }
 .sg-venn-name { fill: var(--text-normal, #222); }
+
+/* Data chart cards, controls and live preview. */
+.sg-chart-form[hidden], .sg-chart-form label[hidden], .sg-chart-edit[hidden] { display: none; }
+.sg-chart-form { margin: 0 0 10px; padding: 12px; border: 1px solid var(--background-modifier-border, #bbb); border-radius: 10px; background: var(--background-secondary, #f4f4f4); }
+.sg-chart-head, .sg-chart-controls { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.sg-chart-head { margin-bottom: 7px; font-weight: 650; }
+.sg-chart-layout { display: grid; grid-template-columns: minmax(235px, .92fr) minmax(200px, 1.08fr); gap: 12px; align-items: center; }
+.sg-chart-fields { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 6px 8px; }
+.sg-chart-fields label { display: flex; min-width: 0; flex-direction: column; gap: 3px; font-size: 12px; }
+.sg-chart-fields input, .sg-chart-fields textarea { width: 100%; box-sizing: border-box; }
+.sg-chart-fields textarea { min-height: 86px; max-height: 180px; resize: vertical; font-family: var(--font-monospace, monospace); }
+.sg-chart-wide { grid-column: 1 / -1; }
+.sg-chart-help { font-size: 11px; color: var(--text-muted, #555); }
+.sg-chart-controls { margin-top: 8px; }
+.sg-chart-error { color: var(--text-error, #b42239); font-size: 12px; flex: 1; }
+.sg-stat-card { fill: var(--background-primary, #fff); stroke: var(--background-modifier-border, #ccc); stroke-width: 1.5; }
+.sg-stat-active { stroke: var(--interactive-accent, #7c3aed); stroke-width: 2.5; }
+.sg-stat-grid { stroke: var(--background-modifier-border, #ddd); stroke-width: .85; }
+.sg-stat-axis { stroke: var(--text-muted, #666); stroke-width: 1.25; }
+.sg-stat-text { fill: var(--text-normal, #222); font-size: 12px; }
+.sg-stat-title { fill: var(--text-normal, #222); font-weight: 650; font-size: 17px; }
+.sg-stat-bin, .sg-stat-slice { stroke: var(--background-primary, #fff); stroke-width: .9; }
+@media (max-width: 600px) {
+  .sg-chart-layout { grid-template-columns: minmax(0,1fr); }
+  .sg-chart-preview { width: min(280px,100%); margin: 0 auto; }
+}

@@ -4,7 +4,7 @@
 
 Make a two- or three-set Venn diagram for probability, sketch a flow with boxes and arrows, or draw and label a graph without leaving your note. Choose a shape, drag or tap to place it, and edit it again whenever you need to. Your drawing stays in your Markdown note.
 
-[Quick start](#quick-start) · [Venn diagrams](#venn-diagrams) · [What you can draw](#what-you-can-draw) · [Install](#install)
+[Quick start](#quick-start) · [Charts from data](#charts-from-data) · [Venn diagrams](#venn-diagrams) · [What you can draw](#what-you-can-draw) · [Install](#install)
 
 ## Quick start
 
@@ -19,6 +19,19 @@ Make a two- or three-set Venn diagram for probability, sketch a flow with boxes 
 3. Drag an outline to move the whole diagram. Drag a corner handle to resize it. For a diagram without graph paper, open **Axes** and turn off its **Axes** checkbox; switch it back on to restore the background.
 
 ![SketchGraph note preview with two overlapping sets on the left and three on the right](docs/venn-diagrams.webp)
+
+## Charts from data
+
+In **Edit graph → Charts**, choose a chart, paste the values, and see the preview before adding it. Use **Select** to move or resize the chart. Double-click it (or choose **Edit chart data**) to edit the numbers later. Each chart has its own axes; for a clean background, turn off the sketch's grid and axes in **Axes**.
+
+| Chart | What to enter |
+| --- | --- |
+| Vertical and horizontal bars, pie | One category and value per line, e.g. `Stocks, 60`. Pie values must be nonnegative. |
+| Line and scatter | One numerical pair per line, e.g. `2, 5.5`. Line points are connected in X order. |
+| Histogram, frequency polygon, ogive | Raw observations, e.g. `2, 3, 3, 4, 5`. Set 1–40 equal-width bins or leave it on Auto. An ogive shows cumulative counts. |
+| Box plot | Raw observations. The box shows Q1, median, and Q3. Whiskers use the 1.5× IQR rule, and outliers are shown separately. |
+
+Tab-separated pairs pasted from a spreadsheet also work. Leave out column headings and use plain numbers. Data stays in the note. Existing shapes, labels and hand-drawn graphs still work, and you can mix them with data charts.
 
 ## What you can draw
 
