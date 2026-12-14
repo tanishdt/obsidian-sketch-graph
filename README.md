@@ -6,6 +6,12 @@ Make a two- or three-set Venn diagram for probability, sketch a flow with boxes 
 
 [Quick start](#quick-start) · [Charts from data](#charts-from-data) · [Editable chart templates](#editable-chart-templates) · [Venn diagrams](#venn-diagrams) · [What you can draw](#what-you-can-draw) · [Install](#install)
 
+## Latest release
+
+[1.10.0](https://github.com/tanishdt/obsidian-sketch-graph/releases/tag/1.10.0)
+
+**Curved Arrow** (`K`) adds a three-point arrow: start, bend, tip. **Insert Charts** gives you editable bars, histogram bins and distribution curves; **Generate Charts** plots from data or from the parameters you enter. The current release also includes Venn diagrams, drag-to-erase, adjustable label sizes, and Shift-click or Ctrl/Cmd+A selection. See the [drawing controls](#drawing) and [distribution presets](#bell-curves-skewness-and-kurtosis).
+
 ## Quick start
 
 1. In an editable note, open the command palette and run **Sketch Graph: Insert graph into note**.
@@ -35,8 +41,6 @@ Both chart menus have a **Distribution curves** group: **Normal bell curve**, **
 - **Insert Charts** drops in an editable curve on your sketch. Drag its outline to move it, or drag a corner handle to resize it. Recolor it like any other shape.
 - **Generate Charts** plots a probability density from the **mean** and **standard deviation** you enter, without requiring raw data. It has a live preview and its own axes. Choose **Edit chart data** to change those parameters later.
 - The skew labels refer to tail direction. The kurtosis presets illustrate heavier versus lighter tails at the same standard deviation; they use a standardized Student’s t distribution (5 degrees of freedom) and a bounded biweight distribution, respectively. The preview shows four standard deviations on either side of the mean.
-
-
 
 | Chart | What to enter |
 | --- | --- |
