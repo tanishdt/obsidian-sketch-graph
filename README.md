@@ -84,7 +84,7 @@ For Canvas, add that note to the canvas (click the card first, then press Edit g
 - In **Select** mode, click a shape’s outline and drag to move it. Drag a corner handle to resize it, or double-click the outline to add a label. Shapes use the existing colour, dashed outline, Undo, and Erase controls.
 - **Change font size:** Switch to **Select**, click text or a labeled item, then use **Font size** or its −/+ buttons. Shift+click to size several labels together. For the graph title and axis labels, use **Axes → Axis / title size** (clear the field for Auto).
 - Rotate any text or label to any angle: in Select mode click it, then drag the round handle (hold Shift for 15° steps), or press `[` / `]` (15°, with Shift 1°). `0` resets.
-- In Select mode, Shift+click selects several items. Drag, recolour, rotate or Delete them together. Ctrl/Cmd+A selects all.
+- In **Select** mode, hold **Shift** while clicking to add or remove individual objects from the selection. Drag a selected item to move the group, or recolour or delete it together. **Ctrl+A** on Windows/Linux, **Cmd+A** on Mac, and **Select all** in the toolbar select every object in this graph.
 - While typing, Enter finishes and Shift+Enter starts a new line.
 - **Copy** on a graph copies it so you can paste it into any note. **Duplicate** adds a copy right below it.
 - To resize a graph in a note, drag the triangle at its bottom-right corner. Double-click it to return to full width.

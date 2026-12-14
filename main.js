@@ -435,7 +435,7 @@ function draw(svg, data, selected = []) {
       const cx = x + w / 2, cy = y + h / 2;
       if (isChart(it)) {
         el(g, 'rect', { x, y, width: w, height: h, fill: 'transparent', 'aria-hidden': 'true' });
-        statDraw(g, it.chart, { x, y, w, h }, color, single, it.dashed);
+        statDraw(g, it.chart, { x, y, w, h }, color, selected.includes(it.id), it.dashed);
       } else if (isVenn(it)) {
         const circles = vennLayout({ x, y, w, h }, it.type);
         for (const { cx, cy, r, color: setColor } of circles) {
@@ -598,6 +598,7 @@ class GraphEditor extends Modal {
     this.snapButton = button(bar2, 'Snap', () => { this.snap = !this.snap; this.render(); }, 'Shortcut: G');
     button(bar2, 'Undo', () => this.undo(), 'Ctrl/Cmd+Z');
     button(bar2, 'Redo', () => this.redo(), 'Ctrl/Cmd+Shift+Z');
+    this.selectAllButton = button(bar2, 'Select all', () => this.selectAll(), 'Ctrl/Cmd+A');
     button(bar2, 'Delete', () => this.remove(...this.selected), 'Delete key');
     button(bar2, 'Axes', () => { this.panel.hidden = !this.panel.hidden; });
 
@@ -678,6 +679,11 @@ class GraphEditor extends Modal {
         return false;
       });
     }
+    this.scope.register(['Mod'], 'a', (e) => {
+      if (this.input || this.typing(e.target)) return true;
+      this.selectAll();
+      return false;
+    });
     this.scope.register(null, 'Escape', () => { this.escape(); return false; });
     this.scope.register(null, 'Enter', (e) => {
       if (e.shiftKey) return true; // new line
@@ -791,8 +797,23 @@ class GraphEditor extends Modal {
     this.finishErase();
     if (this.chartDraft) this.closeChart();
     if (isPath(this.draft)) this.finishPath(false);
-    this.tool = t; this.draft = null;
+    this.tool = t; this.draft = null; this.last = null;
     if (t !== 'select') this.selected = [];
+    this.render();
+  }
+
+  toggleSelection(id) {
+    this.last = null;
+    if (id && this.item(id)) this.selected = this.selected.includes(id) ? this.selected.filter((x) => x !== id) : [...this.selected, id];
+    this.render();
+  }
+
+  selectAll() {
+    this.finishErase();
+    if (this.chartDraft) this.closeChart();
+    if (isPath(this.draft)) this.finishPath(false);
+    this.tool = 'select'; this.draft = null; this.last = null;
+    this.selected = this.data.items.map((it) => it.id);
     this.render();
   }
 
@@ -957,14 +978,18 @@ class GraphEditor extends Modal {
     e.preventDefault();
     this.stage.focus({ preventScroll: true }); // so Delete and shortcuts act on the graph
     if (this.input) { this.commitInput(); this.last = null; return; }
-    // The SVG is redrawn on each click, so the browser's dblclick event is unreliable. Detect it here.
+    const group = e.target.closest('[data-id]'), id = group && group.getAttribute('data-id');
+    const onHandle = e.target.hasAttribute('data-handle') || e.target.hasAttribute('data-rotate');
+    // Modified clicks must not be mistaken for rename/double-clicks on nearby objects.
+    if (this.tool === 'select' && e.shiftKey && !onHandle) return this.toggleSelection(id);
     const last = this.last;
-    this.last = { t: e.timeStamp, x: e.clientX, y: e.clientY };
-    if (['select', 'curve', 'fill'].includes(this.tool) && last && e.timeStamp - last.t < 400 && Math.hypot(e.clientX - last.x, e.clientY - last.y) < 6) {
+    this.last = { id, t: e.timeStamp, x: e.clientX, y: e.clientY };
+    const sameTarget = this.tool !== 'select' || last?.id === id;
+    if (['select', 'curve', 'fill'].includes(this.tool) && !e.shiftKey && !onHandle && sameTarget && last &&
+        e.timeStamp - last.t < 400 && Math.hypot(e.clientX - last.x, e.clientY - last.y) < 6) {
       this.last = null;
       return this.double(e);
     }
-    const group = e.target.closest('[data-id]'), id = group && group.getAttribute('data-id');
     const p = this.locate(e);
     const capture = () => { try { this.svg.setPointerCapture(e.pointerId); } catch (x) { /* not supported */ } };
 
@@ -972,13 +997,6 @@ class GraphEditor extends Modal {
     if (this.tool === 'select') {
       const handle = e.target.getAttribute('data-handle');
       const pivot = e.target.hasAttribute('data-rotate') ? [+e.target.getAttribute('data-px'), +e.target.getAttribute('data-py')] : null;
-      const onHandle = handle !== null || !!pivot;
-      if (e.shiftKey && !onHandle) {
-        // Shift+click adds to or removes from the selection
-        if (id) this.selected = this.selected.includes(id) ? this.selected.filter((x) => x !== id) : [...this.selected, id];
-        this.last = null;
-        return this.render();
-      }
       if (!id) this.selected = [];
       else {
         if (!this.selected.includes(id)) this.selected = [id];
@@ -1249,7 +1267,7 @@ class GraphEditor extends Modal {
     const k = e.key.toLowerCase(), mod = e.ctrlKey || e.metaKey;
     if (mod && k === 'z') { stop(); return e.shiftKey ? this.redo() : this.undo(); }
     if (mod && k === 'y') { stop(); return this.redo(); }
-    if (mod && k === 'a') { stop(); this.setTool('select'); this.selected = this.data.items.map((i) => i.id); return this.render(); }
+    if (mod && k === 'a') { stop(); return this.selectAll(); }
     if (mod || e.altKey) return;
     if (e.key === 'Escape') {
       stop();
@@ -1290,7 +1308,10 @@ class GraphEditor extends Modal {
     const chartSelected = this.selected.length === 1 && isChart(this.item(this.selected[0]));
     this.editChartButton.hidden = !chartSelected;
     this.refreshFontSize();
-    this.status.textContent = chartSelected ? 'Drag to move, use corners to resize. Edit chart data to change the values.' : HINTS[this.tool];
+    this.selectAllButton.disabled = !this.data.items.length;
+    this.status.textContent = this.selected.length > 1
+      ? `${this.selected.length} objects selected. Drag to move together or Shift+click to remove an object.`
+      : chartSelected ? 'Drag to move, use corners to resize. Edit chart data to change the values.' : HINTS[this.tool];
   }
 }
 
