@@ -86,6 +86,7 @@ For Canvas, add that note to the canvas (click the card first, then press Edit g
 | P | Point | Click, type the name, Enter |
 | L | Line | Click start and end, or drag |
 | A | Arrow | Same as line |
+| K | Curved Arrow | Click or tap the start, bend, and arrow tip. Drag any point with Select to adjust it. |
 | C | Curve | Click each bend, Enter or double-click to finish |
 | F | Fill | Click each corner of an area, then click the first corner again or press Enter |
 | D | Pen | Freehand |

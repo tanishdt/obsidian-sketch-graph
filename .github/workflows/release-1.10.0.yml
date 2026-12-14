@@ -1,0 +1,34 @@
+name: Publish Sketch Graph 1.10.0
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/release-1.10.0.yml']
+permissions:
+  contents: write
+jobs:
+  release:
+    if: github.repository == 'tanishdt/obsidian-sketch-graph'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Verify plugin files
+        run: |
+          node --check main.js
+          node tests/charts.cjs
+          node tests/curved-arrow.cjs
+          node tests/distributions.cjs
+          node tests/chart-templates.cjs
+          node tests/eraser.cjs
+          node tests/font-size.cjs
+          node tests/select.cjs
+          node -e 'if (require("./manifest.json").version !== "1.10.0") process.exit(1)'
+          test -s styles.css
+      - name: Publish release and BRAT assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view 1.10.0 --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then exit 0; fi
+          gh release create 1.10.0 main.js manifest.json styles.css --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Sketch Graph 1.10.0" --latest --notes 'Use Curved Arrow (K), then click or tap the start, the bend, and the arrow tip. Edit all three points with Select. The original straight Arrow tool is unchanged.'

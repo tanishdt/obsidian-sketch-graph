@@ -469,7 +469,8 @@ function vennLayout(box, type) {
   return circles;
 }
 
-const isPath = (it) => !!it && (it.type === 'curve' || it.type === 'fill');
+const isCurved = (it) => it?.type === 'curve' || it?.type === 'curvedArrow';
+const isPath = (it) => isCurved(it) || it?.type === 'fill';
 const endpoints = (it) => (isPath(it) ? it.pts : it.type === 'line' || it.type === 'arrow' || isShape(it) ? [it.a, it.b] : []);
 
 /* Screen-space polyline for any stroke (curves are Catmull-Rom splines). */
@@ -477,7 +478,7 @@ function polyline(data, it) {
   const s = scales(data.view);
   const src = it.type === 'pen' ? it.pts.map((p) => ({ x: p[0], y: p[1] })) : endpoints(it).map((p) => resolve(data, p));
   const P = src.map((p) => [s.X(p.x), s.Y(p.y)]);
-  if (it.type !== 'curve' || P.length < 3) return P;
+  if (!isCurved(it) || P.length < 3) return P;
   const out = [P[0]];
   for (let i = 0; i < P.length - 1; i++) {
     const a = P[i - 1] || P[i], b = P[i], c = P[i + 1], d = P[i + 2] || c;
@@ -489,8 +490,22 @@ function polyline(data, it) {
   return out;
 }
 
+// Follow the last visible part of the spline, not the start-to-end chord.
+function arrowheadPoints(points) {
+  const end = points.at(-1);
+  if (!end) return null;
+  for (let i = points.length - 2; i >= 0; i--) {
+    const dx = end[0] - points[i][0], dy = end[1] - points[i][1];
+    if (Math.hypot(dx, dy) < .01) continue;
+    const theta = Math.atan2(dy, dx);
+    const wing = (angle) => [end[0] - 13 * Math.cos(theta + angle), end[1] - 13 * Math.sin(theta + angle)];
+    return [end, wing(.42), wing(-.42)];
+  }
+  return null;
+}
+
 function intersections(data) {
-  const strokes = data.items.filter((i) => ['line', 'arrow', 'curve'].includes(i.type)).map((i) => polyline(data, i));
+  const strokes = data.items.filter((i) => ['line', 'arrow', 'curve', 'curvedArrow'].includes(i.type)).map((i) => polyline(data, i));
   // the axes count too, so corners snap where a line meets them
   const v = data.view, s = scales(v);
   const x0 = s.X(Math.min(Math.max(0, v.xmin), v.xmax)), y0 = s.Y(Math.min(Math.max(0, v.ymin), v.ymax));
@@ -625,11 +640,10 @@ function draw(svg, data, selected = []) {
       const d = 'M' + P.map((p) => p[0].toFixed(1) + ' ' + p[1].toFixed(1)).join(' L');
       el(g, 'path', { d, class: 'sg-hit' });
       el(g, 'path', { d, class: 'sg-stroke', style: `stroke:${color}` + (it.dashed ? ';stroke-dasharray:7 6' : '') });
-      if (it.type === 'arrow' && P.length > 1) {
-        const [a, b] = [P[P.length - 2], P[P.length - 1]];
-        const ang = Math.atan2(b[1] - a[1], b[0] - a[0]);
-        const wing = (o) => `${b[0] - 13 * Math.cos(ang + o)},${b[1] - 13 * Math.sin(ang + o)}`;
-        el(g, 'polygon', { points: `${b[0]},${b[1]} ${wing(0.42)} ${wing(-0.42)}`, style: `fill:${color}` });
+      if (it.type === 'arrow' || it.type === 'curvedArrow') {
+        const head = arrowheadPoints(P);
+        if (head) el(g, 'polygon', { points: head.map((p) => p.join(',')).join(' '),
+          class: 'sg-arrowhead', style: `fill:${color}` });
       }
       const end = P[P.length - 1];
       anchor = [end[0] + 6, end[1] - 6];
@@ -653,7 +667,7 @@ function draw(svg, data, selected = []) {
 
 /* ---------- editor ---------- */
 const TOOLS = [
-  ['select', 'Select', 'v'], ['point', 'Point', 'p'], ['line', 'Line', 'l'], ['arrow', 'Arrow', 'a'],
+  ['select', 'Select', 'v'], ['point', 'Point', 'p'], ['line', 'Line', 'l'], ['arrow', 'Arrow', 'a'], ['curvedArrow', 'Curved Arrow', 'k'],
   ['curve', 'Curve', 'c'], ['fill', 'Fill', 'f'], ['pen', 'Pen', 'd'], ['text', 'Text', 't'], ['erase', 'Erase', 'e'],
 ];
 const HINTS = {
@@ -661,6 +675,7 @@ const HINTS = {
   point: 'Click to mark a point, type its name, press Enter. Snaps to intersections.',
   line: 'Click the start, then the end (or drag). Clicking a point attaches the line to it.',
   arrow: 'Click the start, then the end (or drag).',
+  curvedArrow: 'Click or tap the start, the bend, then the arrow tip. Use Select to drag the three points later.',
   curve: 'Click to add bends. Esc, Enter or double-click finishes the curve.',
   fill: 'Click each corner of the area. Click the first corner again, double-click or press Enter to fill. Pick a colour first or after.',
   pen: 'Hold and draw freehand.',
@@ -1195,7 +1210,7 @@ class GraphEditor extends Modal {
       return;
     } else if (this.tool === 'pen') {
       this.draft = { type: 'pen', pts: [this.raw(e)] }; capture();
-    } else if (this.tool === 'curve' || this.tool === 'fill') {
+    } else if (isPath({ type: this.tool })) {
       if (!this.draft) this.draft = { type: this.tool, pts: [] };
       if (this.tool === 'fill' && this.draft.pts.length > 2) {
         const f = resolve(this.data, this.draft.pts[0]), sc = scales(this.data.view);
@@ -1204,7 +1219,10 @@ class GraphEditor extends Modal {
       const last = this.draft.pts[this.draft.pts.length - 1];
       const s = scales(this.data.view);
       const q = last && resolve(this.data, last);
-      if (!q || Math.hypot(s.X(q.x) - s.X(p.x), s.Y(q.y) - s.Y(p.y)) > 6) this.draft.pts.push(this.endpoint(p));
+      if (!q || Math.hypot(s.X(q.x) - s.X(p.x), s.Y(q.y) - s.Y(p.y)) > 6) {
+        this.draft.pts.push(this.endpoint(p));
+        if (this.tool === 'curvedArrow' && this.draft.pts.length === 3) return this.finishPath(false);
+      }
     } else if (isShape({ type: this.tool })) {
       if (this.draft) {
         this.draft.b = shapeCorner(this.data.view, this.tool, this.draft.a, p);
@@ -1332,7 +1350,7 @@ class GraphEditor extends Modal {
 
   finishPath(ask = true) {
     const d = this.draft; this.draft = null;
-    if (!d || d.pts.length < (d.type === 'fill' ? 3 : 2)) return this.render();
+    if (!d || d.pts.length < (d.type === 'curve' ? 2 : 3)) return this.render();
     const it = this.add({ type: d.type, pts: d.pts, label: '' });
     this.render(); if (ask) this.rename(it.id);
   }
@@ -1701,4 +1719,4 @@ class SketchGraphPlugin extends Plugin {
 }
 
 module.exports = SketchGraphPlugin;
-module.exports.internals = { GraphEditor, removeBlock, duplicateBlock, replaceBlock, parse, serialize, block, blank, statData, histogramBins, statBox, distributionDensity, distributionSpec, fontSizeOf, supportsFontSize };
+module.exports.internals = { GraphEditor, removeBlock, duplicateBlock, replaceBlock, parse, serialize, block, blank, statData, histogramBins, statBox, arrowheadPoints, polyline, distributionDensity, distributionSpec, fontSizeOf, supportsFontSize };
