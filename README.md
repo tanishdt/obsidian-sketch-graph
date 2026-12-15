@@ -8,7 +8,9 @@ Make a two- or three-set Venn diagram for probability, sketch a flow with boxes 
 
 ## Latest release
 
-[1.10.0](https://github.com/tanishdt/obsidian-sketch-graph/releases/tag/1.10.0)
+[1.11.0](https://github.com/tanishdt/obsidian-sketch-graph/releases/tag/1.11.0)
+
+**Axes** now lets you choose separate numeric increments for X and Y ticks, show X = 0, and label either end of X as −∞ or +∞ while keeping a finite plot window.
 
 **Curved Arrow** (`K`) adds a three-point arrow: start, bend, tip. **Insert Charts** gives you editable bars, histogram bins and distribution curves; **Generate Charts** plots from data or from the parameters you enter. The current release also includes Venn diagrams, drag-to-erase, adjustable label sizes, and Shift-click or Ctrl/Cmd+A selection. See the [drawing controls](#drawing) and [distribution presets](#bell-curves-skewness-and-kurtosis).
 
@@ -112,7 +114,7 @@ For Canvas, add that note to the canvas (click the card first, then press Edit g
 - G toggles snapping (points, line intersections, half grid steps).
 - Lines that start or end on a point stay attached when you move it.
 - Ctrl/Cmd+Z undo, Ctrl/Cmd+Shift+Z redo, Delete removes the selection. One Undo restores a whole eraser swipe.
-- **Axes** sets the title, axis visibility, axis names, ranges, grid and numbers. In Select mode you can double-click an axis name to change it.
+- **Axes** sets the title, axis visibility, axis names, finite ranges, grid and numbers. Leave **X tick step** and **Y tick step** blank to use the shared grid step. Turn on **Left end −∞** and/or **Right end +∞** to mark continuation, and **Show X zero** to label the origin or zero boundary. In Select mode you can double-click an axis name to change it.
 - Closing the editor saves. **Discard** throws the changes away.
 
 ## Storage

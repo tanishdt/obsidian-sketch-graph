@@ -534,6 +534,21 @@ function el(parent, tag, attrs = {}, text) {
   return n;
 }
 
+// Keep plotted coordinates finite. Infinite ends describe continuation, not a scale value.
+function axisTicks(min, max, step) {
+  if (!Number.isFinite(step) || step <= 0 || !Number.isFinite(max - min)) return [];
+  const epsilon = Math.min(step * 1e-8, (max - min) * 1e-8);
+  const first = Math.ceil((min - epsilon) / step);
+  if (!Number.isSafeInteger(first)) return [];
+  const result = [];
+  for (let i = 0; i <= 100 && Number.isSafeInteger(first + i); i++) {
+    const value = (first + i) * step;
+    if (!Number.isFinite(value) || value > max + epsilon) break;
+    if (value >= min - epsilon) result.push(Number(value.toPrecision(14)) || 0);
+  }
+  return [...new Set(result)];
+}
+
 function draw(svg, data, selected = []) {
   while (svg.firstChild) svg.removeChild(svg.firstChild);
   const v = data.view, s = scales(v);
@@ -542,18 +557,31 @@ function draw(svg, data, selected = []) {
   svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
   const step = v.step > 0 && (v.xmax - v.xmin) / v.step <= 100 && (v.ymax - v.ymin) / v.step <= 100 ? v.step : Math.max(v.xmax - v.xmin, v.ymax - v.ymin) / 10;
   const x0 = Math.min(Math.max(0, v.xmin), v.xmax), y0 = Math.min(Math.max(0, v.ymin), v.ymax);
-  const ticks = (min, max) => { const r = []; for (let k = Math.ceil(min / step - 1e-9); k * step <= max + 1e-9; k++) r.push(+(k * step).toFixed(6)); return r; };
+  const spacing = (requested, min, max) =>
+    Number.isFinite(requested) && requested > 0 && (max - min) / requested <= 100 ? requested : step;
+  const xStep = spacing(v.xTickStep, v.xmin, v.xmax), yStep = spacing(v.yTickStep, v.ymin, v.ymax);
+  const xEnds = [[v.xmin, v.xNegInfinity, '−∞', -1], [v.xmax, v.xPosInfinity, '+∞', 1]];
+  const textStyle = tickSize ? { style: 'font-size:' + tickSize + 'px' } : {};
+  const nearInfiniteEnd = (x) => xEnds.some(([bound, on]) => on && Math.abs(s.X(x) - s.X(bound)) < 24);
   if (v.axes !== false) {
-    for (const x of ticks(v.xmin, v.xmax)) {
+    for (const x of axisTicks(v.xmin, v.xmax, xStep)) {
       if (v.grid) el(svg, 'line', { x1: s.X(x), x2: s.X(x), y1: PAD, y2: H - PAD, class: 'sg-grid' });
-      if (v.numbers && x !== x0) el(svg, 'text', { x: s.X(x), y: s.Y(y0) + 15, class: 'sg-num', 'text-anchor': 'middle', ...(tickSize ? { style: 'font-size:' + tickSize + 'px' } : {}) }, x);
+      if (v.numbers && !nearInfiniteEnd(x) && (x !== x0 || (x === 0 && v.showZero))) el(svg, 'text', { x: s.X(x), y: s.Y(y0) + 15, class: 'sg-num', 'text-anchor': 'middle', ...(tickSize ? { style: 'font-size:' + tickSize + 'px' } : {}) }, x);
     }
-    for (const y of ticks(v.ymin, v.ymax)) {
+    for (const y of axisTicks(v.ymin, v.ymax, yStep)) {
       if (v.grid) el(svg, 'line', { x1: PAD, x2: W - PAD, y1: s.Y(y), y2: s.Y(y), class: 'sg-grid' });
       if (v.numbers && y !== y0) el(svg, 'text', { x: s.X(x0) - 7, y: s.Y(y) + 4, class: 'sg-num', 'text-anchor': 'end', ...(tickSize ? { style: 'font-size:' + tickSize + 'px' } : {}) }, y);
     }
     el(svg, 'line', { x1: PAD, x2: W - PAD + 12, y1: s.Y(y0), y2: s.Y(y0), class: 'sg-axis' });
     el(svg, 'line', { x1: s.X(x0), x2: s.X(x0), y1: H - PAD, y2: PAD - 12, class: 'sg-axis' });
+    for (const [bound, on, label, direction] of xEnds) {
+      if (!on) continue;
+      const edge = s.X(bound), y = s.Y(y0), tip = edge + direction * 12;
+      if (direction < 0) el(svg, 'line', { x1: edge, x2: tip, y1: y, y2: y, class: 'sg-axis' });
+      el(svg, 'line', { x1: tip, x2: tip - direction * 6, y1: y, y2: y - 4, class: 'sg-axis' });
+      el(svg, 'line', { x1: tip, x2: tip - direction * 6, y1: y, y2: y + 4, class: 'sg-axis' });
+      el(svg, 'text', { x: edge, y: y + 15, class: 'sg-num', 'text-anchor': 'middle', ...textStyle }, label);
+    }
     el(svg, 'text', { x: W - PAD + 12, y: Math.min(s.Y(y0) + 32, H - 6), class: 'sg-title', 'text-anchor': 'end', 'data-axis': 'xlabel', ...titles }, v.xlabel);
     el(svg, 'text', { x: s.X(x0) + 8, y: PAD - 14, class: 'sg-title', 'data-axis': 'ylabel', ...titles }, v.ylabel);
   }
@@ -813,6 +841,10 @@ class GraphEditor extends Modal {
     field('axisFontSize', 'Axis / title size', 'number');
     Object.assign(this.fields.axisFontSize, { min: MIN_FONT_SIZE, max: 32, step: 1, placeholder: 'Auto' });
     for (const [k, n] of [['xmin', 'X min'], ['xmax', 'X max'], ['ymin', 'Y min'], ['ymax', 'Y max'], ['step', 'Grid step']]) field(k, n, 'number');
+    field('xTickStep', 'X tick step', 'number'); field('yTickStep', 'Y tick step', 'number');
+    this.fields.xTickStep.placeholder = this.fields.yTickStep.placeholder = 'Grid step';
+    field('xNegInfinity', 'Left end −∞', 'checkbox'); field('xPosInfinity', 'Right end +∞', 'checkbox');
+    field('showZero', 'Show X zero', 'checkbox');
     field('axes', 'Axes', 'checkbox');
     field('grid', 'Grid', 'checkbox'); field('numbers', 'Numbers', 'checkbox');
 
@@ -1034,8 +1066,20 @@ class GraphEditor extends Modal {
       this.render();
       return;
     }
-    const v = Object.assign({}, this.data.view, { [key]: value });
-    if (Number.isNaN(value) || v.xmax <= v.xmin || v.ymax <= v.ymin || v.step <= 0) {
+    const previous = this.data.view;
+    const v = Object.assign({}, previous, { [key]: value });
+    if (key === 'xTickStep' || key === 'yTickStep') {
+      const span = key === 'xTickStep' ? v.xmax - v.xmin : v.ymax - v.ymin;
+      if (!this.fields[key].value.trim()) delete v[key];
+      else if (!Number.isFinite(value) || value <= 0 || span / value > 100) {
+        this.fields[key].value = previous[key] ?? '';
+        return new Notice('Use a positive tick step with no more than 100 intervals.');
+      }
+      if (v[key] === previous[key]) return;
+    }
+    if (typeof value === 'number' && !Number.isFinite(value) && key !== 'xTickStep' && key !== 'yTickStep' ||
+        !Number.isFinite(v.xmax - v.xmin) || !Number.isFinite(v.ymax - v.ymin) ||
+        v.xmax <= v.xmin || v.ymax <= v.ymin || v.step <= 0) {
       this.fields[key].value = this.data.view[key];
       return new Notice('Each max must be above its min, and grid step above zero.');
     }
