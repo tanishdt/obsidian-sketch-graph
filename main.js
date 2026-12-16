@@ -699,7 +699,7 @@ const TOOLS = [
   ['curve', 'Curve', 'c'], ['fill', 'Fill', 'f'], ['pen', 'Pen', 'd'], ['text', 'Text', 't'], ['erase', 'Erase', 'e'],
 ];
 const HINTS = {
-  select: 'Drag to move, drag corner handles to resize, Shift+click to select several, double-click to rename, Delete removes. Rotate text: drag the round handle (Shift: 15° steps) or press [ ]. 0 resets.',
+  select: 'Drag from empty space to box-select or lasso. Hold Shift to add. Drag an item to move it, or double-click to rename.',
   point: 'Click to mark a point, type its name, press Enter. Snaps to intersections.',
   line: 'Click the start, then the end (or drag). Clicking a point attaches the line to it.',
   arrow: 'Click the start, then the end (or drag).',
@@ -721,6 +721,25 @@ async function copyGraph(data) {
   }
 }
 
+// A straight drag gives a box. A drag that turns closes as a freehand lasso.
+function selectionOutline(points) {
+  const a = points[0], b = points[points.length - 1];
+  const dx = b[0] - a[0], dy = b[1] - a[1], length = Math.hypot(dx, dy);
+  if (length < 1 || points.some(([x, y]) => Math.abs(dx * (y - a[1]) - dy * (x - a[0])) > 7 * length)) {
+    return points;
+  }
+  return [a, [b[0], a[1]], b, [a[0], b[1]]];
+}
+
+function outlineContains(outline, x, y) {
+  let inside = false;
+  for (let i = 0, j = outline.length - 1; i < outline.length; j = i++) {
+    const [ax, ay] = outline[j], [bx, by] = outline[i];
+    if ((ay > y) !== (by > y) && x < (bx - ax) * (y - ay) / (by - ay) + ax) inside = !inside;
+  }
+  return inside;
+}
+
 class GraphEditor extends Modal {
   constructor(app, data, onSave) {
     super(app);
@@ -729,7 +748,7 @@ class GraphEditor extends Modal {
     this.original = serialize(data);
     this.onSave = onSave;
     this.tool = 'select'; this.color = 'ink'; this.dashed = false; this.snap = true;
-    this.selected = []; this.draft = null; this.drag = null; this.input = null; this.erasing = null;
+    this.selected = []; this.draft = null; this.drag = null; this.input = null; this.erasing = null; this.lasso = null;
     this.undoStack = []; this.redoStack = [];
   }
 
@@ -863,9 +882,11 @@ class GraphEditor extends Modal {
     this.svg.addEventListener('pointerup', (e) => this.up(e));
     this.svg.addEventListener('lostpointercapture', (e) => {
       if (this.erasing?.pointer === e.pointerId) this.finishErase();
+      if (this.lasso?.pointer === e.pointerId) this.finishLasso(true);
     });
     this.svg.addEventListener('pointercancel', (e) => {
       if (this.erasing?.pointer === e.pointerId) return this.finishErase(true);
+      if (this.lasso?.pointer === e.pointerId) return this.finishLasso(true);
       if (this.drag && isShape(this.item(this.drag.id))) this.data = this.drag.before;
       this.drag = null;
       if (isShape(this.draft)) this.draft = null;
@@ -1012,6 +1033,7 @@ class GraphEditor extends Modal {
   }
 
   onClose() {
+    this.finishLasso(true);
     this.finishErase();
     this.commitInput();
     if (isPath(this.draft)) this.finishPath(false);
@@ -1021,6 +1043,7 @@ class GraphEditor extends Modal {
   }
 
   setTool(t) {
+    this.finishLasso(true);
     this.finishErase();
     if (this.chartDraft) this.closeChart();
     if (isPath(this.draft)) this.finishPath(false);
@@ -1036,6 +1059,7 @@ class GraphEditor extends Modal {
   }
 
   selectAll() {
+    this.finishLasso(true);
     this.finishErase();
     if (this.chartDraft) this.closeChart();
     if (isPath(this.draft)) this.finishPath(false);
@@ -1212,14 +1236,56 @@ class GraphEditor extends Modal {
     }
   }
 
+  beginLasso(e) {
+    const start = this.pixel(e);
+    this.lasso = { pointer: e.pointerId, points: [start], additive: e.shiftKey,
+      startX: e.clientX, startY: e.clientY, dragged: false, outline: null, overlay: null };
+    this.last = null;
+    try { this.svg.setPointerCapture(e.pointerId); } catch { /* Optional in test hosts. */ }
+  }
+
+  extendLasso(e) {
+    const l = this.lasso;
+    if (!l.dragged && Math.hypot(e.clientX - l.startX, e.clientY - l.startY) < 4) return;
+    l.dragged = true;
+    const point = this.pixel(e), last = l.points[l.points.length - 1];
+    if (Math.hypot(point[0] - last[0], point[1] - last[1]) < 2 && l.outline) return;
+    if (l.points.length >= 1500) l.points = l.points.filter((_, i) => i % 2 === 0);
+    l.points.push(point);
+    l.outline = selectionOutline(l.points);
+    if (!l.overlay) l.overlay = el(this.svg, 'polygon', { class: 'sg-lasso', 'aria-hidden': 'true', 'pointer-events': 'none' });
+    l.overlay.setAttribute('points', l.outline.map(p => p.join(',')).join(' '));
+  }
+
+  finishLasso(cancel = false) {
+    const l = this.lasso;
+    if (!l) return;
+    this.lasso = null;
+    l.overlay?.remove();
+    if (this.svg.hasPointerCapture?.(l.pointer)) this.svg.releasePointerCapture(l.pointer);
+    if (cancel) return;
+    const ids = new Set(l.additive ? this.selected : []);
+    if (l.outline) {
+      for (const g of this.svg.querySelectorAll('.sg-item[data-id]')) {
+        const id = g.getAttribute('data-id');
+        if (!this.item(id)) continue;
+        const b = g.getBBox();
+        if (outlineContains(l.outline, b.x + b.width / 2, b.y + b.height / 2)) ids.add(id);
+      }
+    }
+    this.selected = this.data.items.filter(it => ids.has(it.id)).map(it => it.id);
+    this.render();
+  }
+
   down(e) {
-    if (e.button !== 0 || this.erasing) return;
+    if (e.button !== 0 || this.erasing || this.lasso) return;
     e.preventDefault();
     this.stage.focus({ preventScroll: true }); // so Delete and shortcuts act on the graph
     if (this.input) { this.commitInput(); this.last = null; return; }
     const group = e.target.closest('[data-id]'), id = group && group.getAttribute('data-id');
     const onHandle = e.target.hasAttribute('data-handle') || e.target.hasAttribute('data-rotate');
     // Modified clicks must not be mistaken for rename/double-clicks on nearby objects.
+    if (this.tool === 'select' && !id && !onHandle && !e.target.hasAttribute('data-axis')) return this.beginLasso(e);
     if (this.tool === 'select' && e.shiftKey && !onHandle) return this.toggleSelection(id);
     const last = this.last;
     this.last = { id, t: e.timeStamp, x: e.clientX, y: e.clientY };
@@ -1285,6 +1351,11 @@ class GraphEditor extends Modal {
   raw(e) { const [px, py] = this.pixel(e), s = scales(this.data.view); return [+s.ix(px).toFixed(3), +s.iy(py).toFixed(3)]; }
 
   move(e) {
+    if (this.lasso) {
+      if (this.lasso.pointer !== e.pointerId) return;
+      if (e.pointerType === 'mouse' && !(e.buttons & 1)) return this.finishLasso(true);
+      return this.extendLasso(e);
+    }
     if (this.erasing) {
       if (this.erasing.pointer !== e.pointerId) return;
       if (e.pointerType === 'mouse' && !(e.buttons & 1)) return this.finishErase();
@@ -1346,6 +1417,11 @@ class GraphEditor extends Modal {
   }
 
   up(e) {
+    if (this.lasso) {
+      if (this.lasso.pointer !== e.pointerId) return;
+      this.extendLasso(e);
+      return this.finishLasso();
+    }
     if (this.erasing) {
       if (this.erasing.pointer !== e.pointerId) return;
       this.sweepErase(e); return this.finishErase();
@@ -1485,6 +1561,7 @@ class GraphEditor extends Modal {
 
   /* Esc: end the shape being drawn (staying in the tool), then clear selection, then Select mode, then close. */
   escape() {
+    if (this.lasso) return this.finishLasso(true);
     if (this.erasing) return this.finishErase(true);
     if (this.chartDraft) return this.closeChart();
     if (this.input) return this.commitInput(false);
@@ -1763,4 +1840,4 @@ class SketchGraphPlugin extends Plugin {
 }
 
 module.exports = SketchGraphPlugin;
-module.exports.internals = { GraphEditor, removeBlock, duplicateBlock, replaceBlock, parse, serialize, block, blank, statData, histogramBins, statBox, arrowheadPoints, polyline, distributionDensity, distributionSpec, fontSizeOf, supportsFontSize };
+module.exports.internals = { GraphEditor, removeBlock, duplicateBlock, replaceBlock, parse, serialize, block, blank, statData, histogramBins, statBox, arrowheadPoints, polyline, distributionDensity, distributionSpec, fontSizeOf, supportsFontSize, selectionOutline, outlineContains };

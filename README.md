@@ -8,7 +8,9 @@ Make a two- or three-set Venn diagram for probability, sketch a flow with boxes 
 
 ## Latest release
 
-[1.11.0](https://github.com/tanishdt/obsidian-sketch-graph/releases/tag/1.11.0)
+[1.12.0](https://github.com/tanishdt/obsidian-sketch-graph/releases/tag/1.12.0)
+
+In **Select** mode, start in empty space and drag diagonally for a box, or draw around a group for a freehand lasso. Release to select objects whose centers are inside. Hold **Shift** while dragging to add them to the current selection.
 
 **Axes** now lets you choose separate numeric increments for X and Y ticks, show X = 0, and label either end of X as −∞ or +∞ while keeping a finite plot window.
 

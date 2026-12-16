@@ -76,3 +76,13 @@
 .sg-font-tools input { width: 4.4em; text-align: center; }
 .sg-font-tools button { min-width: 26px; padding-inline: 5px; }
 .sg-font-tools :disabled { opacity: .58; }
+
+.sg-lasso {
+  fill: var(--interactive-accent, #7c3aed);
+  fill-opacity: .14;
+  stroke: var(--interactive-accent, #7c3aed);
+  stroke-width: 1.5;
+  stroke-dasharray: 5 3;
+  vector-effect: non-scaling-stroke;
+  pointer-events: none;
+}
