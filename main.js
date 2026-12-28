@@ -675,6 +675,28 @@ function selectionBounds(data,ids){
   const [t,b]=ys.reduce(([t,b],v)=>[Math.min(t,v),Math.max(b,v)],[Infinity,-Infinity]);
   return {l,r,t,b,c:[(l+r)/2,(t+b)/2]};
 }
+function translateSelectionData(before, ids, dx, dy) {
+  const next = clone(before), set = new Set(ids);
+  if (!dx && !dy) return next;
+  for (const it of next.items) {
+    if (!set.has(it.id)) continue;
+    const original = before.items.find(i => i.id === it.id);
+    if (it.type === 'pen') {
+      it.pts = original.pts.map(([x,y]) => [x+dx,y+dy]);
+      continue;
+    }
+    const current = ['point','text'].includes(it.type) ? [it] : endpoints(it);
+    const sources = ['point','text'].includes(it.type) ? [original] : endpoints(original);
+    current.forEach((point,i) => {
+      const source = sources[i] && resolve(before,sources[i]);
+      if (!point || !validPoint(source)) return;
+      point.x = source.x+dx; point.y = source.y+dy;
+      if (point.ref && !set.has(point.ref)) delete point.ref;
+    });
+  }
+  return next;
+}
+
 function rotateSelectionData(before,ids,pivot,degrees) {
   const next=clone(before),set=new Set(ids),s=scales(before.view);
   const pos=p=>{const z=rotatePixel([s.X(p.x),s.Y(p.y)],pivot,degrees);return {x:s.ix(z[0]),y:s.iy(z[1])};};
@@ -1154,10 +1176,12 @@ class GraphEditor extends Modal {
     this.svg.addEventListener('lostpointercapture', (e) => {
       if (this.erasing?.pointer === e.pointerId) this.finishErase();
       if (this.lasso?.pointer === e.pointerId) this.finishLasso(true);
+      if (this.drag?.translateSelection && this.drag.pointer === e.pointerId) this.cancelGroupMove();
     });
     this.svg.addEventListener('pointercancel', (e) => {
       if (this.erasing?.pointer === e.pointerId) return this.finishErase(true);
       if (this.lasso?.pointer === e.pointerId) return this.finishLasso(true);
+      if (this.drag?.translateSelection) { if (this.drag.pointer === e.pointerId) this.cancelGroupMove(); return; }
       if (this.drag?.rotateSelection || (this.drag && isShape(this.item(this.drag.id)))) this.data = this.drag.before;
       this.drag = null;
       if (isShape(this.draft)) this.draft = null;
@@ -1280,6 +1304,7 @@ class GraphEditor extends Modal {
         if(sub.getBoundingClientRect){const w=wrap.ownerDocument.defaultView?.innerWidth||W;if(w>700){sub.style.left='100%';sub.style.right='auto';const box=sub.getBoundingClientRect();if(box.right>w-12){sub.style.left='auto';sub.style.right='100%';}}}};
       groupWrap.addEventListener('mouseenter',expand);
       b.addEventListener('click',expand);
+      b.addEventListener('pointerup',e=>{if(e.pointerType==='touch')expand();});
       b.addEventListener('keydown',e=>{if(e.key==='ArrowRight'){e.preventDefault();expand();sub.firstElementChild?.focus();}});
       for(const child of o.children)leaf(sub,child);
     }
@@ -1287,6 +1312,9 @@ class GraphEditor extends Modal {
     wrap.addEventListener('mouseleave',()=>{if(!wrap.contains?.(wrap.ownerDocument.activeElement))close();});
     wrap.addEventListener('focusout',e=>{if(!wrap.contains?.(e.relatedTarget))close();});
     trigger.addEventListener('click',open);
+    // Some mobile WebViews suppress the first synthetic click after dragging.
+    // Opening is idempotent, so direct touch pointer-up is safe as well.
+    trigger.addEventListener('pointerup',e=>{if(e.pointerType==='touch')open();});
     trigger.addEventListener('keydown',e=>{if(e.key==='ArrowDown'){e.preventDefault();open();panel.firstElementChild?.focus();}});
     return ctl;
   }
@@ -1626,8 +1654,21 @@ class GraphEditor extends Modal {
     this.render();
   }
 
+  beginGroupMove(e) {
+    this.last = null;
+    this.drag = { translateSelection: true, start: this.pixel(e), before: clone(this.data), ids: [...this.selected], pointer: e.pointerId };
+    try { this.svg.setPointerCapture(e.pointerId); } catch {}
+  }
+
+  cancelGroupMove() {
+    if (!this.drag?.translateSelection) return;
+    this.data = this.drag.before;
+    this.drag = null;
+    this.render();
+  }
+
   down(e) {
-    if (e.button !== 0 || this.erasing || this.lasso) return;
+    if (e.button !== 0 || this.erasing || this.lasso || this.drag?.translateSelection || this.drag?.rotateSelection) return;
     e.preventDefault();
     this.stage.focus({ preventScroll: true }); // so Delete and shortcuts act on the graph
     if (this.input) { this.commitInput(); this.last = null; return; }
@@ -1640,6 +1681,13 @@ class GraphEditor extends Modal {
     }
     const group = e.target.closest('[data-id]'), id = group && group.getAttribute('data-id');
     const onHandle = e.target.hasAttribute('data-handle') || e.target.hasAttribute('data-rotate');
+    // A selection is a movable group, not just independent hit targets. The
+    // transparent bounding-box hit area handles gaps, and selected objects
+    // also initiate translation. The rotation handle above is independent.
+    if (this.tool === 'select' && this.selected.length > 1 && !e.shiftKey &&
+        (this.selected.includes(id) || e.target.hasAttribute('data-group-move'))) {
+      return this.beginGroupMove(e);
+    }
     // Modified clicks must not be mistaken for rename/double-clicks on nearby objects.
     if (this.tool === 'select' && !id && !onHandle && !e.target.hasAttribute('data-axis')) return this.beginLasso(e);
     if (this.tool === 'select' && e.shiftKey && !onHandle) return this.toggleSelection(id);
@@ -1661,9 +1709,9 @@ class GraphEditor extends Modal {
       if (!id) this.selected = [];
       else {
         if (!this.selected.includes(id)) this.selected = [id];
-        const it = this.item(id), group = this.selected.length > 1;
+        const it = this.item(id);
         this.color = it.color || 'ink'; this.dashed = !!it.dashed;
-        this.drag = { id, pivot, group, start: this.pixel(e), before: clone(this.data), orig: clone(it), handle: handle === null ? null : +handle, label: !group && !!e.target.closest('[data-label]') && it.type !== 'text' };
+        this.drag = { id, pivot, start: this.pixel(e), before: clone(this.data), orig: clone(it), handle: handle === null ? null : +handle, label: !!e.target.closest('[data-label]') && it.type !== 'text' };
         capture();
       }
     } else if (this.tool === 'point') {
@@ -1718,6 +1766,20 @@ class GraphEditor extends Modal {
       return this.sweepErase(e);
     }
     const d = this.draft;
+    if (this.drag?.translateSelection) {
+      const g = this.drag;
+      if (e.pointerId !== g.pointer) return;
+      if (e.pointerType === 'mouse' && !(e.buttons & 1)) return this.cancelGroupMove();
+      const [px,py] = this.pixel(e), sc = scales(g.before.view);
+      const dpx = px-g.start[0], dpy = py-g.start[1];
+      if (!g.moved && Math.hypot(dpx,dpy)<3) return;
+      const dx=sc.ix(px)-sc.ix(g.start[0]), dy=sc.iy(py)-sc.iy(g.start[1]), half=g.before.view.step/2;
+      const ux=this.snap?Math.round(dx/half)*half:dx, uy=this.snap?Math.round(dy/half)*half:dy;
+      if (!ux && !uy && !g.moved) return;
+      g.moved=!!(ux||uy);
+      this.data=translateSelectionData(g.before,g.ids,ux,uy);
+      this.render(); return;
+    }
     if (this.drag?.rotateSelection){
       const g=this.drag;if(e.pointerId!==g.pointer)return;
       const q=this.pixel(e),c=g.pivot;
@@ -1734,21 +1796,7 @@ class GraphEditor extends Modal {
       g.moved = true;
       const dx = s.ix(px) - s.ix(g.start[0]), dy = s.iy(py) - s.iy(g.start[1]);
       const shift = (q, o) => { q.x = +(o.x + dx).toFixed(4); q.y = +(o.y + dy).toFixed(4); };
-      if (g.group) {
-        const half = this.data.view.step / 2;
-        const ux = this.snap ? Math.round(dx / half) * half : dx, uy = this.snap ? Math.round(dy / half) * half : dy;
-        const add = (n, d) => +(n + d).toFixed(4);
-        for (const cur of this.chosen()) {
-          const was = g.before.items.find((i) => i.id === cur.id);
-          if (cur.type === 'point' || cur.type === 'text') { cur.x = add(was.x, ux); cur.y = add(was.y, uy); }
-          else if (cur.type === 'pen') cur.pts = was.pts.map((q) => [add(q[0], ux), add(q[1], uy)]);
-          else {
-            const old = endpoints(was);
-            endpoints(cur).forEach((q, n) => { if (!q.ref) { q.x = add(old[n].x, ux); q.y = add(old[n].y, uy); } });
-          }
-        }
-      }
-      else if (g.pivot) {
+      if (g.pivot) {
         let [lx,ly]=[px,py];if(isShape(it)&&it.angle){const b=shapeBounds(s,it.a,it.b);[lx,ly]=rotatePixel([px,py],[b.x+b.w/2,b.y+b.h/2],-it.angle);}
         let a = (Math.atan2(lx - g.pivot[0], g.pivot[1] - ly) * 180) / Math.PI;
         a = e.shiftKey ? Math.round(a / 15) * 15 : Math.round(a);
@@ -1798,11 +1846,10 @@ class GraphEditor extends Modal {
       if (this.erasing.pointer !== e.pointerId) return;
       this.sweepErase(e); return this.finishErase();
     }
-    if(this.drag?.rotateSelection&&e.pointerId!==this.drag.pointer)return;
+    if((this.drag?.rotateSelection||this.drag?.translateSelection)&&e.pointerId!==this.drag.pointer)return;
     if (this.drag) {
       const g = this.drag; this.drag = null;
       if (g.moved) this.checkpoint(g.before);
-      else if (g.group) this.selected = [g.id]; // a plain click on one of many selects just that one
       return this.render();
     }
     const d = this.draft;
@@ -1934,6 +1981,7 @@ class GraphEditor extends Modal {
 
   /* Esc: end the shape being drawn (staying in the tool), then clear selection, then Select mode, then close. */
   escape() {
+    if(this.drag?.translateSelection)return this.cancelGroupMove();
     if(this.drag?.rotateSelection){this.data=this.drag.before;this.drag=null;return this.render();}
     if (this.lasso) return this.finishLasso(true);
     if (this.erasing) return this.finishErase(true);
@@ -2001,7 +2049,15 @@ class GraphEditor extends Modal {
       const bounds=selectionBounds(data,this.selected);
       if(bounds){
         const {l,r,t,b,c}=bounds, x=Math.max(15,Math.min(W-15,c[0])), y=Math.max(15,t-30);
-        if(this.selected.length>1)el(this.svg,'rect',{x:l-5,y:t-5,width:Math.max(10,r-l+10),height:Math.max(10,b-t+10),class:'sg-group-outline','pointer-events':'none'});
+        if (this.selected.length > 1) {
+          const attrs={x:l-6,y:t-6,width:Math.max(12,r-l+12),height:Math.max(12,b-t+12)};
+          const hit=el(this.svg,'rect',{...attrs,class:'sg-group-move','data-group-move':'1',fill:'transparent','pointer-events':'all','aria-label':'Drag selection to move'});
+          // Place the movable area behind items, so Shift-click still reaches the
+          // actual item and individual hit regions remain available.
+          const firstItem=this.svg.querySelector?.('.sg-item');
+          if (firstItem && this.svg.insertBefore) this.svg.insertBefore(hit,firstItem);
+          el(this.svg,'rect',{...attrs,class:'sg-group-outline','pointer-events':'none'});
+        }
         el(this.svg,'line',{x1:x,y1:y+10,x2:c[0],y2:t-5,class:'sg-stem','pointer-events':'none'});
         const handle=el(this.svg,'circle',{cx:x,cy:y,r:13,class:'sg-group-rotate','data-group-rotate':'1','data-px':c[0],'data-py':c[1],role:'button','aria-label':'Rotate selected elements; hold Shift to snap'});
         el(handle,'title',{},'Rotate selection • Hold Shift for 15° steps');
@@ -2022,7 +2078,7 @@ class GraphEditor extends Modal {
     this.selectAllButton.disabled = !this.data.items.length;
     if(this.duplicateButton)this.duplicateButton.disabled=!this.selected.length;
     this.status.textContent = this.selected.length > 1
-      ? `${this.selected.length} objects selected. Drag to move, or use the round handle to rotate. Shift snaps to 15°.`
+      ? `${this.selected.length} objects selected. Drag anywhere inside the outline to move; use the round handle to rotate. Shift snaps rotation to 15°.`
       : chartSelected ? 'Drag to move, use corners to resize. Edit chart data to change the values.' : HINTS[this.tool];
   }
 }
@@ -2233,4 +2289,4 @@ class SketchGraphPlugin extends Plugin {
 }
 
 module.exports = SketchGraphPlugin;
-module.exports.internals = { GraphEditor, removeBlock, duplicateBlock, replaceBlock, parse, serialize, block, blank, statData, histogramBins, statBox, arrowheadPoints, polyline, distributionDensity, distributionSpec, fontSizeOf, supportsFontSize, selectionOutline, outlineContains, REGRESSION_TEMPLATES, regressionTemplate, ordinaryLeastSquares, selectionSnapshot, freshCopies, parseSelection, rotateSelectionData, selectionBounds };
+module.exports.internals = { GraphEditor, removeBlock, duplicateBlock, replaceBlock, parse, serialize, block, blank, statData, histogramBins, statBox, arrowheadPoints, polyline, distributionDensity, distributionSpec, fontSizeOf, supportsFontSize, selectionOutline, outlineContains, REGRESSION_TEMPLATES, regressionTemplate, ordinaryLeastSquares, selectionSnapshot, freshCopies, parseSelection, rotateSelectionData, translateSelectionData, selectionBounds };

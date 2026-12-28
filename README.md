@@ -8,7 +8,9 @@ Make a two- or three-set Venn diagram for probability, sketch a flow with boxes 
 
 ## Latest release
 
-[1.13.1](https://github.com/tanishdt/obsidian-sketch-graph/releases/tag/1.13.1)
+[1.13.2](https://github.com/tanishdt/obsidian-sketch-graph/releases/tag/1.13.2)
+
+- **Selection move:** Drag any selected object or the empty area inside the selection outline to move the entire group. The round handle rotates only; Undo reverses either operation. Shift-click still adjusts the selection.
 
 - **Hotfix:** Restores Edit graph on Obsidian versions with a read-only Modal document getter. The editor now uses its own document reference and safely closes without saving if initialization fails. All 1.13.0 features are retained.
 

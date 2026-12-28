@@ -109,3 +109,6 @@
   .sg-flyout-subpanel { position: static; min-width: 0; max-height: min(270px, 40vh); margin: 3px 0 4px 6px; box-shadow: none; }
   .sg-flyout-panel { min-width: 180px; width: min(250px, 76vw); max-height: 55vh; overflow-y: auto; }
 }
+
+/* Move a selected group from its interiors and outlines, not the rotation grip. */
+.sg-group-move, .sg-edit .sg-selected { cursor: move; }
