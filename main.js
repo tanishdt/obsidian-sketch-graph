@@ -648,24 +648,39 @@ function rotatePixel(p,c,degrees) {
   const t=degrees*Math.PI/180,x=p[0]-c[0],y=p[1]-c[1];
   return [c[0]+x*Math.cos(t)-y*Math.sin(t),c[1]+x*Math.sin(t)+y*Math.cos(t)];
 }
+const itemScale = it => Number.isFinite(it?.visualScale) && it.visualScale > 0 ? Math.max(.02, Math.min(50,it.visualScale)) : 1;
 function itemScreenPoints(data,it) {
-  const s=scales(data.view);
+  const s=scales(data.view),size=itemScale(it);
+  let points=[],anchor=null,center=null,shapeAngle=0,centered=false;
   if(['point','text'].includes(it.type)){
     if(!validPoint(it))return [];
-    const x=s.X(it.x),y=s.Y(it.y),out=[[x,y]];
-    if(it.label){
-      const fs=fontSizeOf(it.fontSize,DEFAULT_LABEL_SIZE),lines=String(it.label).split('\n');
-      const lx=x+(it.type==='point'?9:0)+(it.dx||0),ly=y-(it.type==='point'?9:0)+(it.dy||0);
-      const w=Math.max(...lines.map(a=>Array.from(a).length))*fs*.64,h=fs*(1+(lines.length-1)*1.25);
-      for(const p of [[lx,ly-fs],[lx+w,ly-fs],[lx+w,ly+h-fs],[lx,ly+h-fs]])out.push(rotatePixel(p,[lx,ly],it.rot||0));
-    }
-    return out;
+    const x=s.X(it.x),y=s.Y(it.y),radius=it.type==='point'?5*size:0;
+    points=[[x-radius,y-radius],[x+radius,y+radius]];
+    anchor=[x+(it.type==='point'?9*size:0),y-(it.type==='point'?9*size:0)];
+  } else if(isShape(it)&&validPoint(it.a)&&validPoint(it.b)){
+    const b=shapeBounds(s,it.a,it.b);center=[b.x+b.w/2,b.y+b.h/2];shapeAngle=it.angle||0;centered=true;
+    points=[[b.x,b.y],[b.x+b.w,b.y],[b.x+b.w,b.y+b.h],[b.x,b.y+b.h]];
+    anchor=center;
+  } else {
+    try{points=polyline(data,it).filter(p=>p.every(Number.isFinite));}catch{return [];}
+    if(!points.length)return [];
+    if(ARROW_TYPES.includes(it.type)){
+      const heads=[arrowheadPoints(points,size)];
+      if(isDoubleArrow(it))heads.push(arrowheadPoints([...points].reverse(),size));
+      const end=points.at(-1);anchor=[end[0]+6*size,end[1]-6*size];
+      points=[...points,...heads.filter(Boolean).flat()];
+    } else if(it.type==='fill'){
+      centered=true;anchor=[0,1].map(n=>points.reduce((sum,p)=>sum+p[n],0)/points.length);
+    } else {const end=points.at(-1);anchor=[end[0]+6*size,end[1]-6*size];}
   }
-  if(isShape(it)&&validPoint(it.a)&&validPoint(it.b)){
-    const b=shapeBounds(s,it.a,it.b), c=[b.x+b.w/2,b.y+b.h/2];
-    return [[b.x,b.y],[b.x+b.w,b.y],[b.x+b.w,b.y+b.h],[b.x,b.y+b.h]].map(p=>rotatePixel(p,c,it.angle||0));
+  if(it.label&&anchor){
+    const fs=fontSizeOf(it.fontSize,DEFAULT_LABEL_SIZE)*size,lines=String(it.label).split('\n');
+    const x=anchor[0]+(it.dx||0),y=anchor[1]+(it.dy||0);
+    const w=Math.max(...lines.map(a=>Array.from(a).length))*fs*.64,h=fs*(1+(lines.length-1)*1.25);
+    const l=centered?x-w/2:x;
+    for(const p of [[l,y-fs],[l+w,y-fs],[l+w,y+h-fs],[l,y+h-fs]])points.push(rotatePixel(p,[x,y],it.rot||0));
   }
-  try{return polyline(data,it).filter(p=>p.every(Number.isFinite));}catch{return [];}
+  return center?points.map(p=>rotatePixel(p,center,shapeAngle)):points;
 }
 function selectionBounds(data,ids){
   const set=new Set(ids), points=data.items.filter(it=>set.has(it.id)).flatMap(it=>itemScreenPoints(data,it));
@@ -697,6 +712,51 @@ function translateSelectionData(before, ids, dx, dy) {
   return next;
 }
 
+// A selection frame has an independent handle at every corner. Padding
+// leaves existing point/shape editing handles accessible, even for a line.
+function resizeFrame(bounds) {
+  const {c}=bounds, hw=Math.max(12,(bounds.r-bounds.l)/2+9),hh=Math.max(12,(bounds.b-bounds.t)/2+9);
+  const clamp=(n,lo,hi)=>Math.max(lo,Math.min(hi,n));
+  const l=clamp(c[0]-hw,8,W-32), r=clamp(c[0]+hw,l+24,W-8);
+  const t=clamp(c[1]-hh,8,H-32), b=clamp(c[1]+hh,t+24,H-8);
+  return {l,r,t,b};
+}
+function resizeCorners(frame) {
+  return [[frame.l,frame.t],[frame.r,frame.t],[frame.r,frame.b],[frame.l,frame.b]];
+}
+function resizeSelectionData(before,ids,pivot,factor) {
+  if(!Number.isFinite(factor)||factor<=0)return clone(before);
+  const next=clone(before),set=new Set(ids),s=scales(before.view);
+  const pos=p=>({x:s.ix(pivot[0]+(s.X(p.x)-pivot[0])*factor),y:s.iy(pivot[1]+(s.Y(p.y)-pivot[1])*factor)});
+  if(Math.abs(factor-1)<1e-10)return next;
+  for(const it of next.items.filter(i=>set.has(i.id))){
+    const orig=before.items.find(i=>i.id===it.id);
+    if(it.type==='pen'){
+      it.pts=orig.pts.map(([x,y])=>{const p=pos({x,y});return [p.x,p.y];});
+    } else {
+      const ps=['point','text'].includes(it.type)?[it]:endpoints(it),os=['point','text'].includes(it.type)?[orig]:endpoints(orig);
+      ps.forEach((p,i)=>{const source=resolve(before,os[i]);if(!validPoint(source))return;
+        const z=pos(source);p.x=z.x;p.y=z.y;if(p.ref&&!set.has(p.ref))delete p.ref;
+      });
+    }
+    it.visualScale=itemScale(orig)*factor;
+    if(Number.isFinite(orig.dx))it.dx=orig.dx*factor;
+    if(Number.isFinite(orig.dy))it.dy=orig.dy*factor;
+  }
+  return next;
+}
+// Projection onto the original corner diagonal enforces uniform scale at
+// unequal axis ranges. The opposite corner remains fixed. No axis flips.
+function resizeFactor(start,pivot,delta,before,ids) {
+  const dx=start[0]-pivot[0],dy=start[1]-pivot[1],den=dx*dx+dy*dy;
+  if(!den)return 1;
+  const raw=1+(delta[0]*dx+delta[1]*dy)/den;
+  let lo=.02,hi=50;
+  for(const it of before.items.filter(i=>ids.includes(i.id))){
+    lo=Math.max(lo,.02/itemScale(it));hi=Math.min(hi,50/itemScale(it));
+  }
+  return Math.max(lo,Math.min(hi,raw));
+}
 function rotateSelectionData(before,ids,pivot,degrees) {
   const next=clone(before),set=new Set(ids),s=scales(before.view);
   const pos=p=>{const z=rotatePixel([s.X(p.x),s.Y(p.y)],pivot,degrees);return {x:s.ix(z[0]),y:s.iy(z[1])};};
@@ -750,14 +810,14 @@ function polyline(data, it) {
 }
 
 // Follow the last visible part of the spline, not the start-to-end chord.
-function arrowheadPoints(points) {
+function arrowheadPoints(points, size=1) {
   const end = points.at(-1);
   if (!end) return null;
   for (let i = points.length - 2; i >= 0; i--) {
     const dx = end[0] - points[i][0], dy = end[1] - points[i][1];
     if (Math.hypot(dx, dy) < .01) continue;
     const theta = Math.atan2(dy, dx);
-    const wing = (angle) => [end[0] - 13 * Math.cos(theta + angle), end[1] - 13 * Math.sin(theta + angle)];
+    const wing = (angle) => [end[0] - 13 * size * Math.cos(theta + angle), end[1] - 13 * size * Math.sin(theta + angle)];
     return [end, wing(.42), wing(-.42)];
   }
   return null;
@@ -850,14 +910,16 @@ function draw(svg, data, selected = []) {
   const order = [...data.items].sort((a, b) => rank(a) - rank(b));
   for (const it of order) {
     const color = COLORS[it.color] || COLORS.ink;
-    const g = el(svg, 'g', { 'data-id': it.id, class: selected.includes(it.id) ? 'sg-item sg-selected' : 'sg-item' });
+    const size=itemScale(it);
+    const g = el(svg, 'g', { 'data-id': it.id, class: selected.includes(it.id) ? 'sg-item sg-selected' : 'sg-item',
+      ...(size!==1?{style:`--sg-item-stroke:${2.4*size}px;--sg-item-halo:${4*size}px`}:{}) });
     const single = selected.length === 1 && selected[0] === it.id;
     let anchor;
     if (it.type === 'point') {
       const x = s.X(it.x), y = s.Y(it.y);
-      el(g, 'circle', { cx: x, cy: y, r: 11, fill: 'transparent' });
-      el(g, 'circle', { cx: x, cy: y, r: 5, class: 'sg-dot', style: `fill:${color}` });
-      anchor = [x + 9, y - 9];
+      el(g, 'circle', { cx: x, cy: y, r: Math.max(11,5*size), fill: 'transparent' });
+      el(g, 'circle', { cx: x, cy: y, r: 5*size, class: 'sg-dot', style: `fill:${color}` });
+      anchor = [x + 9*size, y - 9*size];
     } else if (it.type === 'text') {
       anchor = [s.X(it.x), s.Y(it.y)];
     } else if (isShape(it)) {
@@ -875,7 +937,7 @@ function draw(svg, data, selected = []) {
             (v) => y + h * (1 - v / DISTRIBUTION_TOP));
           el(g, 'path', { d, class: 'sg-hit' });
           el(g, 'path', { d, class: 'sg-stroke', 'data-distribution': it.preset,
-            style: `stroke:${color}` + (it.dashed ? ';stroke-dasharray:7 6' : '') });
+            style: `stroke:${color}` + (it.dashed ? ';stroke-dasharray:'+7*size+' '+6*size : '') });
         }
       } else if (isVenn(it)) {
         const circles = vennLayout({ x, y, w, h }, it.type);
@@ -886,12 +948,12 @@ function draw(svg, data, selected = []) {
         circles.forEach(({ cx, cy, r, lx, ly, name, color: setColor }, n) => {
           const paint = it.color && it.color !== 'ink' ? color : COLORS[setColor];
           if (it.id !== 'draft') el(g, 'circle', { cx, cy, r, class: 'sg-hit' });
-          el(g, 'circle', { cx, cy, r, class: it.id === 'draft' ? 'sg-stroke sg-shape-ghost' : 'sg-stroke', style: `stroke:${paint}` + (it.dashed ? ';stroke-dasharray:7 6' : '') });
+          el(g, 'circle', { cx, cy, r, class: it.id === 'draft' ? 'sg-stroke sg-shape-ghost' : 'sg-stroke', style: `stroke:${paint}` + (it.dashed ? ';stroke-dasharray:'+7*size+' '+6*size : '') });
           const label = it.setNames?.[n] ?? name;
           if (it.id !== 'draft' && r >= 12) {
             el(g, 'text', { x: lx, y: ly, class: 'sg-label sg-venn-name', 'text-anchor': 'middle',
               'dominant-baseline': 'central', 'data-venn-name': n,
-              style: `font-size:${fontSizeOf(it.fontSize, Math.min(16, Math.max(10, r / 2.7)))}px` }, label || name);
+              style: `font-size:${fontSizeOf(it.fontSize, Math.min(16, Math.max(10, r / size / 2.7)))*size}px` }, label || name);
           }
         });
       } else {
@@ -907,7 +969,7 @@ function draw(svg, data, selected = []) {
         const filled = it.type === 'rectangle' && it.filled === true;
         if (it.id !== 'draft') el(g, tag, { ...attrs, class: 'sg-hit', ...(filled ? { style: 'fill:transparent' } : {}) });
         if (filled) el(g, tag, { ...attrs, fill: color, 'fill-opacity': 0.24, 'pointer-events': 'none' });
-        el(g, tag, { ...attrs, class: it.id === 'draft' ? 'sg-stroke sg-shape-ghost' : 'sg-stroke', style: `stroke:${color}` + (it.dashed ? ';stroke-dasharray:7 6' : '') });
+        el(g, tag, { ...attrs, class: it.id === 'draft' ? 'sg-stroke sg-shape-ghost' : 'sg-stroke', style: `stroke:${color}` + (it.dashed ? ';stroke-dasharray:'+7*size+' '+6*size : '') });
       }
       anchor = [cx, cy];
       if (single) endpoints(it).forEach((p, n) => {
@@ -927,15 +989,15 @@ function draw(svg, data, selected = []) {
       if (!P.length) continue;
       const d = 'M' + P.map((p) => p[0].toFixed(1) + ' ' + p[1].toFixed(1)).join(' L');
       el(g, 'path', { d, class: 'sg-hit' });
-      el(g, 'path', { d, class: 'sg-stroke', style: `stroke:${color}` + (it.dashed ? ';stroke-dasharray:7 6' : '') });
+      el(g, 'path', { d, class: 'sg-stroke', style: `stroke:${color}` + (it.dashed ? ';stroke-dasharray:'+7*size+' '+6*size : '') });
       if (ARROW_TYPES.includes(it.type)) {
-        const heads = [arrowheadPoints(P)];
-        if (isDoubleArrow(it)) heads.push(arrowheadPoints([...P].reverse()));
+        const heads = [arrowheadPoints(P,size)];
+        if (isDoubleArrow(it)) heads.push(arrowheadPoints([...P].reverse(),size));
         for (const head of heads) if (head) el(g, 'polygon', { points: head.map((p) => p.join(',')).join(' '),
           class: 'sg-arrowhead', style: `fill:${color}` });
       }
       const end = P[P.length - 1];
-      anchor = [end[0] + 6, end[1] - 6];
+      anchor = [end[0] + 6*size, end[1] - 6*size];
       if (single && it.type !== 'pen') endpoints(it).forEach((p, n) => {
         const q = resolve(data, p);
         el(g, 'circle', { cx: s.X(q.x), cy: s.Y(q.y), r: 6, class: 'sg-handle', 'data-handle': n });
@@ -943,7 +1005,7 @@ function draw(svg, data, selected = []) {
     }
     if (it.label) {
       const x = anchor[0] + (it.dx || 0), y = anchor[1] + (it.dy || 0), rot = it.rot || 0;
-      const text = el(g, 'text', { x, y, class: 'sg-label', style: `fill:${color}` + (Number.isFinite(it.fontSize) ? ';font-size:' + fontSizeOf(it.fontSize, DEFAULT_LABEL_SIZE) + 'px' : '') + (it.type === 'fill' || isShape(it) ? ';text-anchor:middle' : ''), 'data-label': '1', transform: `rotate(${rot} ${x} ${y})` });
+      const text = el(g, 'text', { x, y, class: 'sg-label', style: `fill:${color}` + ((Number.isFinite(it.fontSize)||size!==1) ? ';font-size:' + (fontSizeOf(it.fontSize, DEFAULT_LABEL_SIZE)*size) + 'px' : '') + (it.type === 'fill' || isShape(it) ? ';text-anchor:middle' : ''), 'data-label': '1', transform: `rotate(${rot} ${x} ${y})` });
       String(it.label).split('\n').forEach((row, n) => el(text, 'tspan', { x, dy: n ? '1.25em' : 0 }, row || '\u00a0'));
       if (single) {
         const rad = (rot * Math.PI) / 180, hx = x + 32 * Math.sin(rad), hy = y - 32 * Math.cos(rad);
@@ -1177,11 +1239,13 @@ class GraphEditor extends Modal {
       if (this.erasing?.pointer === e.pointerId) this.finishErase();
       if (this.lasso?.pointer === e.pointerId) this.finishLasso(true);
       if (this.drag?.translateSelection && this.drag.pointer === e.pointerId) this.cancelGroupMove();
+      if (this.drag?.resizeSelection && this.drag.pointer === e.pointerId) this.cancelResize();
     });
     this.svg.addEventListener('pointercancel', (e) => {
       if (this.erasing?.pointer === e.pointerId) return this.finishErase(true);
       if (this.lasso?.pointer === e.pointerId) return this.finishLasso(true);
       if (this.drag?.translateSelection) { if (this.drag.pointer === e.pointerId) this.cancelGroupMove(); return; }
+      if (this.drag?.resizeSelection) { if (this.drag.pointer === e.pointerId) this.cancelResize(); return; }
       if (this.drag?.rotateSelection || (this.drag && isShape(this.item(this.drag.id)))) this.data = this.drag.before;
       this.drag = null;
       if (isShape(this.draft)) this.draft = null;
@@ -1667,12 +1731,28 @@ class GraphEditor extends Modal {
     this.render();
   }
 
+  cancelResize() {
+    if(!this.drag?.resizeSelection)return;
+    this.data=this.drag.before;this.drag=null;this.render();
+  }
+
   down(e) {
-    if (e.button !== 0 || this.erasing || this.lasso || this.drag?.translateSelection || this.drag?.rotateSelection) return;
+    if (e.button !== 0 || this.erasing || this.lasso || this.drag?.translateSelection || this.drag?.rotateSelection || this.drag?.resizeSelection) return;
     e.preventDefault();
     this.stage.focus({ preventScroll: true }); // so Delete and shortcuts act on the graph
     if (this.input) { this.commitInput(); this.last = null; return; }
     this.closeMenus();
+    if(this.tool==='select'&&e.target.hasAttribute('data-group-resize')&&this.selected.length){
+      const bounds=selectionBounds(this.data,this.selected);
+      if(!bounds)return;
+      const corners=resizeCorners(resizeFrame(bounds)),n=Number(e.target.getAttribute('data-group-resize'));
+      if(!Number.isInteger(n)||n<0||n>3)return;
+      this.last=null;
+      this.drag={resizeSelection:true,start:this.pixel(e),corner:corners[n],pivot:corners[(n+2)%4],
+        before:clone(this.data),ids:[...this.selected],pointer:e.pointerId};
+      try{this.svg.setPointerCapture(e.pointerId);}catch{}
+      return;
+    }
     if(this.tool==='select'&&e.target.hasAttribute('data-group-rotate')&&this.selected.length){
       const pivot=[+e.target.getAttribute('data-px'),+e.target.getAttribute('data-py')],start=this.pixel(e);
       this.drag={rotateSelection:true,pivot,start,before:clone(this.data),ids:[...this.selected],pointer:e.pointerId};
@@ -1780,6 +1860,15 @@ class GraphEditor extends Modal {
       this.data=translateSelectionData(g.before,g.ids,ux,uy);
       this.render(); return;
     }
+    if (this.drag?.resizeSelection){
+      const g=this.drag;if(e.pointerId!==g.pointer)return;
+      if(e.pointerType==='mouse'&&!(e.buttons&1))return this.cancelResize();
+      const q=this.pixel(e),delta=[q[0]-g.start[0],q[1]-g.start[1]];
+      if(!g.moved&&Math.hypot(...delta)<3)return;
+      const factor=resizeFactor(g.corner,g.pivot,delta,g.before,g.ids);
+      g.moved=Math.abs(factor-1)>1e-10;g.factor=factor;
+      this.data=resizeSelectionData(g.before,g.ids,g.pivot,factor);this.render();return;
+    }
     if (this.drag?.rotateSelection){
       const g=this.drag;if(e.pointerId!==g.pointer)return;
       const q=this.pixel(e),c=g.pivot;
@@ -1846,7 +1935,7 @@ class GraphEditor extends Modal {
       if (this.erasing.pointer !== e.pointerId) return;
       this.sweepErase(e); return this.finishErase();
     }
-    if((this.drag?.rotateSelection||this.drag?.translateSelection)&&e.pointerId!==this.drag.pointer)return;
+    if((this.drag?.rotateSelection||this.drag?.translateSelection||this.drag?.resizeSelection)&&e.pointerId!==this.drag.pointer)return;
     if (this.drag) {
       const g = this.drag; this.drag = null;
       if (g.moved) this.checkpoint(g.before);
@@ -1982,6 +2071,7 @@ class GraphEditor extends Modal {
   /* Esc: end the shape being drawn (staying in the tool), then clear selection, then Select mode, then close. */
   escape() {
     if(this.drag?.translateSelection)return this.cancelGroupMove();
+    if(this.drag?.resizeSelection)return this.cancelResize();
     if(this.drag?.rotateSelection){this.data=this.drag.before;this.drag=null;return this.render();}
     if (this.lasso) return this.finishLasso(true);
     if (this.erasing) return this.finishErase(true);
@@ -2048,20 +2138,27 @@ class GraphEditor extends Modal {
     if(this.tool==='select'&&this.selected.length){
       const bounds=selectionBounds(data,this.selected);
       if(bounds){
-        const {l,r,t,b,c}=bounds, x=Math.max(15,Math.min(W-15,c[0])), y=Math.max(15,t-30);
+        const {c}=bounds, frame=resizeFrame(bounds),{l,r,t,b}=frame;
+        const x=Math.max(15,Math.min(W-15,c[0])),y=Math.max(15,t-27);
+        const attrs={x:l,y:t,width:r-l,height:b-t};
         if (this.selected.length > 1) {
-          const attrs={x:l-6,y:t-6,width:Math.max(12,r-l+12),height:Math.max(12,b-t+12)};
           const hit=el(this.svg,'rect',{...attrs,class:'sg-group-move','data-group-move':'1',fill:'transparent','pointer-events':'all','aria-label':'Drag selection to move'});
           // Place the movable area behind items, so Shift-click still reaches the
           // actual item and individual hit regions remain available.
           const firstItem=this.svg.querySelector?.('.sg-item');
           if (firstItem && this.svg.insertBefore) this.svg.insertBefore(hit,firstItem);
-          el(this.svg,'rect',{...attrs,class:'sg-group-outline','pointer-events':'none'});
         }
+        el(this.svg,'rect',{...attrs,class:'sg-group-outline','pointer-events':'none'});
         el(this.svg,'line',{x1:x,y1:y+10,x2:c[0],y2:t-5,class:'sg-stem','pointer-events':'none'});
         const handle=el(this.svg,'circle',{cx:x,cy:y,r:13,class:'sg-group-rotate','data-group-rotate':'1','data-px':c[0],'data-py':c[1],role:'button','aria-label':'Rotate selected elements; hold Shift to snap'});
         el(handle,'title',{},'Rotate selection • Hold Shift for 15° steps');
         el(this.svg,'path',{d:`M ${x+6} ${y+3} A 7 7 0 1 1 ${x+5} ${y-5} M ${x+1} ${y-5} L ${x+6} ${y-5} L ${x+6} ${y-10}`,class:'sg-group-rotate-icon','pointer-events':'none'});
+        for(const [n,[cx,cy]] of resizeCorners(frame).entries()){
+          const h=el(this.svg,'rect',{x:cx-5.5,y:cy-5.5,width:11,height:11,rx:1.5,
+            class:'sg-group-resize '+(n%2?'sg-resize-nesw':'sg-resize-nwse'),
+            'data-group-resize':n,role:'button','aria-label':'Resize selection proportionally from corner '+(n+1)});
+          el(h,'title',{},'Resize proportionally • Opposite corner stays fixed');
+        }
         if(this.drag?.rotateSelection&&Number.isFinite(this.drag.angle))el(this.svg,'text',{x:Math.min(W-45,x+18),y:y+4,class:'sg-label','pointer-events':'none'},Math.round(this.drag.angle)+'°');
       }
     }
@@ -2078,8 +2175,8 @@ class GraphEditor extends Modal {
     this.selectAllButton.disabled = !this.data.items.length;
     if(this.duplicateButton)this.duplicateButton.disabled=!this.selected.length;
     this.status.textContent = this.selected.length > 1
-      ? `${this.selected.length} objects selected. Drag anywhere inside the outline to move; use the round handle to rotate. Shift snaps rotation to 15°.`
-      : chartSelected ? 'Drag to move, use corners to resize. Edit chart data to change the values.' : HINTS[this.tool];
+      ? `${this.selected.length} objects selected. Drag inside to move; square corners resize proportionally; round handle rotates.`
+      : this.selected.length ? 'Drag the object to move; square corners resize proportionally; round handle rotates.' : HINTS[this.tool];
   }
 }
 
@@ -2289,4 +2386,4 @@ class SketchGraphPlugin extends Plugin {
 }
 
 module.exports = SketchGraphPlugin;
-module.exports.internals = { GraphEditor, removeBlock, duplicateBlock, replaceBlock, parse, serialize, block, blank, statData, histogramBins, statBox, arrowheadPoints, polyline, distributionDensity, distributionSpec, fontSizeOf, supportsFontSize, selectionOutline, outlineContains, REGRESSION_TEMPLATES, regressionTemplate, ordinaryLeastSquares, selectionSnapshot, freshCopies, parseSelection, rotateSelectionData, translateSelectionData, selectionBounds };
+module.exports.internals = { GraphEditor, removeBlock, duplicateBlock, replaceBlock, parse, serialize, block, blank, statData, histogramBins, statBox, arrowheadPoints, polyline, distributionDensity, distributionSpec, fontSizeOf, supportsFontSize, selectionOutline, outlineContains, REGRESSION_TEMPLATES, regressionTemplate, ordinaryLeastSquares, selectionSnapshot, freshCopies, parseSelection, rotateSelectionData, translateSelectionData, selectionBounds, resizeSelectionData, resizeFrame, resizeCorners, resizeFactor, itemScale };

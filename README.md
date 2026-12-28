@@ -8,7 +8,9 @@ Make a two- or three-set Venn diagram for probability, sketch a flow with boxes 
 
 ## Latest release
 
-[1.13.2](https://github.com/tanishdt/obsidian-sketch-graph/releases/tag/1.13.2)
+[1.13.3](https://github.com/tanishdt/obsidian-sketch-graph/releases/tag/1.13.3)
+
+- **Proportional resize:** Select any individual element or press Ctrl/Cmd+A to select the whole drawing. Drag any of the four square handles to scale positions, shapes, text, stroke sizes and spacing together. The opposite corner remains fixed; drag the group interior to move, or use the round handle to rotate. Undo restores the original sizing.
 
 - **Selection move:** Drag any selected object or the empty area inside the selection outline to move the entire group. The round handle rotates only; Undo reverses either operation. Shift-click still adjusts the selection.
 

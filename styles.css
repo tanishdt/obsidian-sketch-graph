@@ -16,9 +16,9 @@
 .sg-num { fill: var(--text-faint, #999); font-size: 11px; }
 .sg-title { fill: var(--text-normal, #222); font-size: 14px; font-weight: 600; }
 .sg-heading { font-size: 16px; }
-.sg-stroke { fill: none; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+.sg-stroke { fill: none; stroke-width: var(--sg-item-stroke, 2.4px); stroke-linecap: round; stroke-linejoin: round; }
 .sg-hit { fill: none; stroke: transparent; stroke-width: 16; }
-.sg-label { font-size: 15px; font-weight: 600; paint-order: stroke; stroke: var(--background-primary, #fff); stroke-width: 4px; stroke-linejoin: round; }
+.sg-label { font-size: 15px; font-weight: 600; paint-order: stroke; stroke: var(--background-primary, #fff); stroke-width: var(--sg-item-halo, 4px); stroke-linejoin: round; }
 .sg-selected .sg-stroke, .sg-selected .sg-dot, .sg-selected .sg-label { filter: drop-shadow(0 0 3px var(--interactive-accent, #7c3aed)); }
 .sg-handle { fill: var(--background-primary, #fff); stroke: var(--interactive-accent, #7c3aed); stroke-width: 2; cursor: move; }
 .sg-modal { width: min(960px, 96vw); max-height: 96vh; }
@@ -112,3 +112,8 @@
 
 /* Move a selected group from its interiors and outlines, not the rotation grip. */
 .sg-group-move, .sg-edit .sg-selected { cursor: move; }
+
+.sg-group-resize { fill: var(--background-primary, #fff); stroke: var(--interactive-accent, #7c3aed); stroke-width: 1.8; touch-action: none; }
+.sg-resize-nwse { cursor: nwse-resize; }
+.sg-resize-nesw { cursor: nesw-resize; }
+.sg-group-resize:hover { fill: var(--interactive-accent, #7c3aed); }
