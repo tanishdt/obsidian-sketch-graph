@@ -14,7 +14,7 @@ d.items = [
 const editor = new GraphEditor({}, d, () => {});
 const ids = () => editor.data.items.map(it => it.id);
 editor.svg = {contains: () => true};
-editor.doc = {
+editor.graphDocument = {
   elementFromPoint(x) {
     const id = x >= 8 && x <= 13 ? 'anchor' : x >= 28 && x <= 33 ? 'chart' : null;
     return id && ids().includes(id) ? { closest: () => ({ getAttribute: () => id }) } : null;

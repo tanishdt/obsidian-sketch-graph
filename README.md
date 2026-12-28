@@ -8,7 +8,9 @@ Make a two- or three-set Venn diagram for probability, sketch a flow with boxes 
 
 ## Latest release
 
-[1.13.0](https://github.com/tanishdt/obsidian-sketch-graph/releases/tag/1.13.0)
+[1.13.1](https://github.com/tanishdt/obsidian-sketch-graph/releases/tag/1.13.1)
+
+- **Hotfix:** Restores Edit graph on Obsidian versions with a read-only Modal document getter. The editor now uses its own document reference and safely closes without saving if initialization fails. All 1.13.0 features are retained.
 
 - **Linear regression:** 20 editable templates covering fitted lines, residuals, model assumptions, outliers, intervals and functional forms.
 - **Insert Charts** now has nested Distribution curves and Linear regression menus; hover with a mouse or tap on mobile.

@@ -994,6 +994,31 @@ class GraphEditor extends Modal {
   }
 
   onOpen() {
+    this.graphClosed = false;
+    this.graphReady = false;
+    try {
+      this.buildEditor();
+      this.graphReady = true;
+    } catch (error) {
+      // Never save partially initialized data or leave an empty dialog.
+      this.discard = true;
+      this.graphDocument?.removeEventListener('keydown', this.keyHandler, true);
+      console.error('Sketch Graph: editor initialization failed', error);
+      const root = this.contentEl, doc = root.ownerDocument;
+      root.textContent = '';
+      const message = doc.createElement('p');
+      message.textContent = 'Sketch Graph could not open the editor. Your original graph has not been changed.';
+      const detail = doc.createElement('p');
+      detail.textContent = String(error?.message || error);
+      const close = doc.createElement('button');
+      close.type = 'button'; close.textContent = 'Close';
+      close.addEventListener('click', () => this.close());
+      root.append(message, detail, close);
+      new Notice('Sketch Graph could not open the editor. Original graph unchanged.');
+    }
+  }
+
+  buildEditor() {
     this.modalEl.classList.add('sg-modal');
     const root = this.contentEl, doc = root.ownerDocument;
     root.textContent = '';
@@ -1003,7 +1028,8 @@ class GraphEditor extends Modal {
     const bar = h(root, 'div', 'sg-bar');
     this.toolButtons = {};
     this.menuControllers = [];
-    this.doc = doc;
+    // Modal.doc is a read-only host getter in recent Obsidian builds.
+    this.graphDocument = doc;
     for (const [id, name, key] of TOOLS) {
       if (id === 'arrow') {
         this.arrowMenu = this.makeFlyout(bar, 'Arrow', h, ARROW_TYPES.map(type => {
@@ -1169,7 +1195,6 @@ class GraphEditor extends Modal {
       if (action!=='pasteSelection' && !this.selected.length) return true;
       this[action](); return false;
     });
-    this.doc = doc;
     doc.addEventListener('keydown', this.keyHandler, true);
     this.setTool('select');
     this.focusStage();
@@ -1325,12 +1350,18 @@ class GraphEditor extends Modal {
   }
 
   onClose() {
+    this.graphClosed = true;
+    if (!this.graphReady) {
+      this.graphDocument?.removeEventListener('keydown', this.keyHandler, true);
+      this.contentEl.textContent = '';
+      return;
+    }
     this.finishLasso(true);
     this.finishErase();
     this.commitInput();
     if (isPath(this.draft)) this.finishPath(false);
-    this.doc.removeEventListener('keydown', this.keyHandler, true);
-    this.closed=true;this.closeMenus();
+    this.graphDocument.removeEventListener('keydown', this.keyHandler, true);
+    this.closeMenus();
     this.contentEl.textContent = '';
     if (!this.discard && serialize(this.data) !== this.original) this.onSave(this.data);
   }
@@ -1408,11 +1439,11 @@ class GraphEditor extends Modal {
   copySelection(){
     const payload=selectionSnapshot(this.data,this.selected);if(!validSnapshot(payload))return false;
     selectionClipboard=payload;this.lastPasteKey=null;this.pasteCount=0;
-    try{const api=this.doc?.defaultView?.navigator?.clipboard;clipboardWrite=api?.writeText?Promise.resolve(api.writeText(JSON.stringify(payload))).then(()=>true,()=>false):Promise.resolve(false);}catch{clipboardWrite=Promise.resolve(false);}
+    try{const api=this.graphDocument?.defaultView?.navigator?.clipboard;clipboardWrite=api?.writeText?Promise.resolve(api.writeText(JSON.stringify(payload))).then(()=>true,()=>false):Promise.resolve(false);}catch{clipboardWrite=Promise.resolve(false);}
     return true;
   }
   pasteSnapshot(payload,duplicate=false){
-    if(!validSnapshot(payload)||this.closed||this.input||this.chartDraft)return false;
+    if(!validSnapshot(payload)||this.graphClosed||this.input||this.chartDraft)return false;
     const key=JSON.stringify(payload);
     const count=duplicate?1:(this.lastPasteKey===key?(this.pasteCount||0)+1:1);
     const copies=freshCopies(payload,this.data,count);if(!copies.length)return false;
@@ -1422,7 +1453,7 @@ class GraphEditor extends Modal {
     this.render();this.focusStage();return true;
   }
   async pasteSelection(){
-    const api=this.doc?.defaultView?.navigator?.clipboard;
+    const api=this.graphDocument?.defaultView?.navigator?.clipboard;
     let payload=selectionClipboard;
     if(api?.readText){
       try{await clipboardWrite;const fromSystem=parseSelection(await api.readText());if(fromSystem)payload=fromSystem;else if(await clipboardWrite)return false;}catch{/* use in-app clipboard if denied */}
@@ -1534,7 +1565,7 @@ class GraphEditor extends Modal {
     const ids = new Set();
     for (let i = 1; i <= steps; i++) {
       // Pointer capture retargets events to the SVG. Hit-test the actual position instead.
-      const hit = this.doc.elementFromPoint(stroke.x + dx * i / steps, stroke.y + dy * i / steps);
+      const hit = this.graphDocument.elementFromPoint(stroke.x + dx * i / steps, stroke.y + dy * i / steps);
       const group = hit?.closest('.sg-item[data-id]');
       if (group && this.svg.contains(group)) ids.add(group.getAttribute('data-id'));
     }
@@ -1820,7 +1851,7 @@ class GraphEditor extends Modal {
   double(e) {
     if (this.tool === 'curve' || this.tool === 'fill') return this.finishPath();
     if (this.tool !== 'select') return;
-    const hit = this.doc.elementFromPoint(e.clientX, e.clientY);
+    const hit = this.graphDocument.elementFromPoint(e.clientX, e.clientY);
     const axis = hit && hit.getAttribute('data-axis');
     const group = hit && hit.closest('[data-id]');
     if (group) {
@@ -1867,7 +1898,7 @@ class GraphEditor extends Modal {
 
   prompt(x, y, value, done, cancel) {
     this.commitInput();
-    const i = this.doc.createElement('textarea');
+    const i = this.graphDocument.createElement('textarea');
     i.className = 'sg-name'; i.value = value; i.placeholder = 'Enter: done. Shift+Enter: new line';
     const grow = () => { i.rows = i.value.split('\n').length; };
     grow(); i.addEventListener('input', grow);
@@ -1882,7 +1913,7 @@ class GraphEditor extends Modal {
     this.stage.appendChild(i);
     this.input = { i, done, cancel };
     i.focus(); i.select();
-    i.addEventListener('blur', () => { if (this.input && this.input.i === i && this.doc.activeElement !== i) this.commitInput(); });
+    i.addEventListener('blur', () => { if (this.input && this.input.i === i && this.graphDocument.activeElement !== i) this.commitInput(); });
     // focus again once the pointer event that opened the box has finished
     setTimeout(() => { if (this.input && this.input.i === i) i.focus(); }, 0);
   }
@@ -1915,7 +1946,7 @@ class GraphEditor extends Modal {
   }
 
   key(e) {
-    if(e.defaultPrevented || this.closed || (this.contentEl?.contains && e.target && !this.contentEl.contains(e.target) && e.target!==this.doc?.body))return;
+    if(e.defaultPrevented || this.graphClosed || (this.contentEl?.contains && e.target && !this.contentEl.contains(e.target) && e.target!==this.graphDocument?.body))return;
     const stop = () => { e.preventDefault(); e.stopPropagation(); };
     if (this.chartDraft && this.chartForm.panel.contains(e.target)) {
       if (e.key === 'Escape') { stop(); this.closeChart(); }
