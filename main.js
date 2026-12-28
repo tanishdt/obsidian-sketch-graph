@@ -70,16 +70,135 @@ function densityPath(samples, x, y) {
   return samples.map(([z, d], i) => (i ? 'L' : 'M') + x(z).toFixed(3) + ',' + y(d).toFixed(3)).join(' ');
 }
 
+const REGRESSION_TEMPLATES = {
+  regPositive: 'Positive linear relationship',
+  regNegative: 'Negative linear relationship',
+  regNone: 'No linear relationship',
+  regStrong: 'Strong fit (high R²)',
+  regWeak: 'Weak fit (low R²)',
+  regOLS: 'OLS fitted line and residuals',
+  regHomoscedastic: 'Homoskedastic regression',
+  regHeteroscedastic: 'Heteroskedastic regression',
+  regResidualGood: 'Residual plot – constant variance',
+  regResidualFan: 'Residual plot – fan shape',
+  regResidualCurve: 'Residual plot – nonlinearity',
+  regResidualSerial: 'Residuals over time – serial correlation',
+  regResidualIndependent: 'Residuals over time – no visible pattern',
+  regQQ: 'Normal Q–Q plot',
+  regQQNonNormal: 'Q–Q plot – heavy-tailed residuals',
+  regOutlier: 'Outlier / influential observation',
+  regIntervals: 'Confidence and prediction intervals',
+  regLogLinear: 'Log-linear (exponential)',
+  regLinearLog: 'Linear-log (diminishing slope)',
+  regLogLog: 'Log-log (power relationship)',
+};
+const isRegression = kind => Object.hasOwn(REGRESSION_TEMPLATES, kind);
+
+function ordinaryLeastSquares(points) {
+  const n = points.length, mx = points.reduce((a,p) => a+p[0],0)/n, my = points.reduce((a,p)=>a+p[1],0)/n;
+  const sxx = points.reduce((a,p)=>a+(p[0]-mx)**2,0);
+  const slope = points.reduce((a,p)=>a+(p[0]-mx)*(p[1]-my),0)/sxx;
+  const intercept = my-slope*mx, predict = x=>intercept+slope*x;
+  const residuals = points.map(([x,y])=>y-predict(x));
+  const sse = residuals.reduce((a,e)=>a+e*e,0), sst=points.reduce((a,p)=>a+(p[1]-my)**2,0);
+  return {n,mx,my,sxx,slope,intercept,predict,residuals,sse,r2:1-sse/sst,se:Math.sqrt(sse/(n-2))};
+}
+
+/* Native editable graph elements. Values are illustrative; the fitted line is
+   computed from the exact plotted points. Changing a point does not refit. */
+function regressionTemplate(kind, view, color) {
+  if (!isRegression(kind)) return [];
+  const x = t => view.xmin+(view.xmax-view.xmin)*t, y = t=>view.ymin+(view.ymax-view.ymin)*t;
+  const p = (a,b)=>({x:x(a),y:y(b)});
+  const items=[];
+  const point=(a,b,paint=color)=>items.push({id:uid(),type:'point',...p(a,b),color:paint,label:''});
+  const line=(a,b,c,d,paint=color,dashed=false)=>items.push({id:uid(),type:'line',a:p(a,b),b:p(c,d),color:paint,dashed,label:''});
+  const label=(a,b,text,paint='ink',fontSize=13)=>items.push({id:uid(),type:'text',...p(a,b),color:paint,label:text,fontSize});
+  const path=(pts,paint=color,dashed=false)=>items.push({id:uid(),type:'curve',pts:pts.map(([a,b])=>p(a,b)),color:paint,dashed,label:''});
+  const xs=Array.from({length:11},(_,i)=>.14+.072*i);
+  const errors=[-.8,.6,-.4,.95,-.6,.2,-.9,.7,-.2,.9,-.45];
+  const title=REGRESSION_TEMPLATES[kind];
+  label(.08,.95,title,'ink',15);
+  if (kind.startsWith('regResidual')) {
+    line(.10,.49,.90,.49,'ink',true);
+    let err=errors;
+    if(kind==='regResidualSerial')err=[-.8,-.68,-.44,.2,.55,.78,.8,.3,-.3,-.55,-.8];
+    if(kind==='regResidualIndependent')err=[.4,-.9,.65,.2,-.6,.85,-.3,-.7,.5,-.4,.1];
+    xs.forEach((a,i)=>{
+      let b=.49+err[i]*.16;
+      if(kind==='regResidualFan')b=.49+err[i]*(.035+i*.0175);
+      if(kind==='regResidualCurve')b=.42+.23*((i-5)/5)**2+err[i]*.035;
+      point(a,b);
+    });
+    label(.11,.53,'0','ink',11);
+    label(.11,.10,kind.includes('Serial')||kind.includes('Independent')?'Time →':'Fitted values →','ink',12);
+    label(.11,.84,'Residuals','ink',12);
+    return items;
+  }
+  if(kind==='regQQ'||kind==='regQQNonNormal') {
+    line(.14,.15,.86,.85,'ink',true);
+    for(let i=0;i<11;i++){
+      const t=i/10, z=t*2-1;
+      const b=kind==='regQQ'?.15+.7*t+.018*errors[i]:.50+.14*z+.22*z**3;
+      point(.14+.72*t,b);
+    }
+    label(.11,.09,'Theoretical normal quantiles →','ink',12);
+    label(.11,.86,'Sample quantiles','ink',12);
+    return items;
+  }
+  if(['regLogLinear','regLinearLog','regLogLog'].includes(kind)) {
+    const formula=kind==='regLogLinear'?'ln Y = b₀ + b₁ X':kind==='regLinearLog'?'Y = b₀ + b₁ ln X':'ln Y = b₀ + b₁ ln X';
+    const f=kind==='regLogLinear'?t=>Math.exp(1.7*t):kind==='regLinearLog'?t=>Math.log(1+7*t):t=>(1+3*t)**1.5;
+    const lo=f(0), hi=f(1), raw=Array.from({length:25},(_,i)=>[.14+.72*i/24,.16+.62*(f(i/24)-lo)/(hi-lo)]);
+    path(raw,color);
+    raw.filter((_,i)=>i%4===0).forEach(([a,b],i)=>point(a,b+.025*errors[i]));
+    label(.13,.08,formula,'ink',13);label(.13,.86,'Original X,Y scale (illustrative)','ink',12);
+    return items;
+  }
+  let pts=xs.map((a,i)=>[a,.25+.55*(a-.14)/.72+errors[i]*.075]);
+  if(kind==='regNegative')pts=xs.map((a,i)=>[a,.76-.53*(a-.14)/.72+errors[i]*.065]);
+  if(kind==='regNone')pts=xs.map((a,i)=>[a,.50+[.23,-.23,.07,-.17,.18,-.03,-.18,.15,-.08,.23,-.17][i]]);
+  if(kind==='regStrong')pts=xs.map((a,i)=>[a,.25+.53*(a-.14)/.72+errors[i]*.025]);
+  if(kind==='regWeak')pts=xs.map((a,i)=>[a,.42+.15*(a-.14)/.72+errors[i]*.24]);
+  if(kind==='regHomoscedastic')pts=xs.map((a,i)=>[a,.26+.50*(a-.14)/.72+errors[i]*.095]);
+  if(kind==='regHeteroscedastic')pts=xs.map((a,i)=>[a,.27+.42*(a-.14)/.72+errors[i]*(.025+.018*i)]);
+  if(kind==='regOutlier')pts=[...pts.slice(0,10),[.89,.20]];
+  if(kind==='regIntervals')pts=xs.map((a,i)=>[a,.35+.31*(a-.14)/.72+errors[i]*.052]);
+  const fit=ordinaryLeastSquares(pts), left=.12, right=.88;
+  if(kind==='regIntervals'){
+    // n=11, 9 residual degrees of freedom: two-sided 95% t critical ≈2.262.
+    const sample=Array.from({length:19},(_,i)=>left+(right-left)*i/18);
+    const bound=(a,pred,sign)=>fit.predict(a)+sign*2.262*fit.se*Math.sqrt((pred?1:0)+1/fit.n+(a-fit.mx)**2/fit.sxx);
+    for(const [pred,paint] of [[true,'purple'],[false,'green']]){
+      const upper=sample.map(a=>[a,bound(a,pred,1)]),lower=sample.map(a=>[a,bound(a,pred,-1)]);
+      items.push({id:uid(),type:'fill',pts:[...upper,...lower.slice().reverse()].map(([a,b])=>p(a,b)),color:paint,label:''});
+      path(upper,paint,true);path(lower,paint,true);
+    }
+    label(.12,.11,'95% mean CI (green) • prediction (purple)','ink',11);
+  }
+  line(left,fit.predict(left),right,fit.predict(right),'red');
+  pts.forEach(([a,b],i)=>{
+    if(kind==='regOLS')line(a,b,a,fit.predict(a),'green',true);
+    point(a,b,kind==='regOutlier'&&i===pts.length-1?'orange':color);
+  });
+  if(kind==='regOLS')label(.10,.10,'Vertical gaps = residuals (Y − Ŷ)','ink',12);
+  else if(kind==='regOutlier')label(.10,.09,'Orange: influential observation','ink',12);
+  else if(kind!=='regIntervals')label(.10,.10,'R² = '+fit.r2.toFixed(2)+'  •  illustrative OLS','ink',12);
+  return items;
+}
+
 const CHART_TEMPLATES = {
   bar: 'Vertical bars',
   horizontal: 'Horizontal bars',
   histogram: 'Histogram',
   ...Object.fromEntries(Object.entries(DISTRIBUTIONS).map(([kind, [name]]) => [kind, name])),
+  ...REGRESSION_TEMPLATES,
 };
 
 /* The bars are normal graph rectangles, not a chart that recalculates when edited. */
 function chartTemplate(kind, view, color) {
   if (!Object.hasOwn(CHART_TEMPLATES, kind)) return [];
+  if (isRegression(kind)) return regressionTemplate(kind, view, color);
   const { xmin, xmax, ymin, ymax } = view;
   const x = (t) => xmin * (1 - t) + xmax * t;
   const y = (t) => ymin * (1 - t) + ymax * t;
@@ -469,9 +588,127 @@ function vennLayout(box, type) {
   return circles;
 }
 
-const isCurved = (it) => it?.type === 'curve' || it?.type === 'curvedArrow';
+const ARROW_TYPES = ['arrow', 'curvedArrow', 'doubleArrow', 'doubleCurvedArrow'];
+const isDoubleArrow = it => ['doubleArrow','doubleCurvedArrow'].includes(it?.type);
+const isCurvedArrow = it => ['curvedArrow','doubleCurvedArrow'].includes(it?.type);
+const isCurved = (it) => it?.type === 'curve' || isCurvedArrow(it);
 const isPath = (it) => isCurved(it) || it?.type === 'fill';
-const endpoints = (it) => (isPath(it) ? it.pts : it.type === 'line' || it.type === 'arrow' || isShape(it) ? [it.a, it.b] : []);
+const endpoints = (it) => (isPath(it) ? it.pts : it.type === 'line' || ARROW_TYPES.includes(it.type) || isShape(it) ? [it.a, it.b] : []);
+
+const validPoint = p=>p && Number.isFinite(p.x)&&Number.isFinite(p.y);
+const knownItem = it=>it && typeof it.id==='string' && (['point','text','pen','line','curve','fill',...ARROW_TYPES].includes(it.type)||isShape(it));
+let selectionClipboard = null;
+let clipboardWrite = Promise.resolve(false);
+function selectionSnapshot(data, ids) {
+  const chosen=new Set(ids), items=data.items.filter(it=>chosen.has(it.id)).map(it=>clone(it));
+  for(const it of items)for(const p of endpoints(it)){
+    if(!p)continue;
+    if(p.ref){const q=resolve(data,p);p.x=q.x;p.y=q.y;if(!chosen.has(p.ref))delete p.ref;}
+  }
+  return {kind:'sketchgraph-selection',version:1,items};
+}
+function validSnapshot(raw) {
+  if(!raw || raw.kind!=='sketchgraph-selection'||raw.version!==1||!Array.isArray(raw.items)||!raw.items.length||raw.items.length>2000)return false;
+  const ids=new Set(raw.items.map(it=>it?.id));if(ids.size!==raw.items.length)return false;
+  const safeId=id=>typeof id==='string'&&/^[a-zA-Z0-9_-]{1,128}$/.test(id);
+  if([...ids].some(id=>!safeId(id)))return false;
+  return raw.items.every(it=>{
+    if(!knownItem(it)|| (it.label!==undefined&&typeof it.label!=='string') || (it.color!==undefined&&typeof it.color!=='string'))return false;
+    if(isChart(it)&&(!it.chart||!Object.hasOwn(CHARTS,it.chart.kind)))return false;
+    if(it.type==='distribution'&&!isDistribution(it.preset))return false;
+    if(['point','text'].includes(it.type))return validPoint(it);
+    if(it.type==='pen')return Array.isArray(it.pts)&&it.pts.length>1&&it.pts.length<=10000&&it.pts.every(p=>Array.isArray(p)&&p.length===2&&p.every(Number.isFinite));
+    const pts=endpoints(it);return Array.isArray(pts)&&pts.length>1&&pts.length<=10000&&pts.every(p=>validPoint(p)&&(!p.ref||ids.has(p.ref)));
+  });
+}
+function parseSelection(text) {
+  if(typeof text!=='string'||text.length>2e6)return null;
+  try{const p=JSON.parse(text);return validSnapshot(p)?p:null;}catch{return null;}
+}
+function freshCopies(snapshot,data,offset=1) {
+  if(!validSnapshot(snapshot))return [];
+  const items=clone(snapshot.items), used=new Set(data.items.map(it=>it.id)), map=new Map();
+  for(const it of items){let id;do{id=uid();}while(used.has(id));used.add(id);map.set(it.id,id);it.id=id;}
+  const v=data.view;
+  let dx=(v.xmax-v.xmin)*.035*offset,dy=-(v.ymax-v.ymin)*.045*offset;
+  const ps=items.flatMap(it=>it.type==='pen'?it.pts.map(([x,y])=>({x,y})):['point','text'].includes(it.type)?[it]:endpoints(it));
+  const xs=ps.filter(validPoint).map(p=>p.x),ys=ps.filter(validPoint).map(p=>p.y);
+  const fit=(min,max,lo,hi,d)=>max-min<=hi-lo?Math.max(lo-min,Math.min(hi-max,d)):d;
+  if(xs.length){const extremes=a=>a.reduce(([lo,hi],v)=>[Math.min(lo,v),Math.max(hi,v)],[Infinity,-Infinity]);dx=fit(...extremes(xs),v.xmin,v.xmax,dx);dy=fit(...extremes(ys),v.ymin,v.ymax,dy);}
+  for(const it of items){
+    if(it.type==='pen')it.pts=it.pts.map(([x,y])=>[x+dx,y+dy]);
+    else for(const p of ['point','text'].includes(it.type)?[it]:endpoints(it)){
+      p.x+=dx;p.y+=dy;if(p.ref){if(map.has(p.ref))p.ref=map.get(p.ref);else delete p.ref;}
+    }
+  }
+  return items;
+}
+
+function rotatePixel(p,c,degrees) {
+  const t=degrees*Math.PI/180,x=p[0]-c[0],y=p[1]-c[1];
+  return [c[0]+x*Math.cos(t)-y*Math.sin(t),c[1]+x*Math.sin(t)+y*Math.cos(t)];
+}
+function itemScreenPoints(data,it) {
+  const s=scales(data.view);
+  if(['point','text'].includes(it.type)){
+    if(!validPoint(it))return [];
+    const x=s.X(it.x),y=s.Y(it.y),out=[[x,y]];
+    if(it.label){
+      const fs=fontSizeOf(it.fontSize,DEFAULT_LABEL_SIZE),lines=String(it.label).split('\n');
+      const lx=x+(it.type==='point'?9:0)+(it.dx||0),ly=y-(it.type==='point'?9:0)+(it.dy||0);
+      const w=Math.max(...lines.map(a=>Array.from(a).length))*fs*.64,h=fs*(1+(lines.length-1)*1.25);
+      for(const p of [[lx,ly-fs],[lx+w,ly-fs],[lx+w,ly+h-fs],[lx,ly+h-fs]])out.push(rotatePixel(p,[lx,ly],it.rot||0));
+    }
+    return out;
+  }
+  if(isShape(it)&&validPoint(it.a)&&validPoint(it.b)){
+    const b=shapeBounds(s,it.a,it.b), c=[b.x+b.w/2,b.y+b.h/2];
+    return [[b.x,b.y],[b.x+b.w,b.y],[b.x+b.w,b.y+b.h],[b.x,b.y+b.h]].map(p=>rotatePixel(p,c,it.angle||0));
+  }
+  try{return polyline(data,it).filter(p=>p.every(Number.isFinite));}catch{return [];}
+}
+function selectionBounds(data,ids){
+  const set=new Set(ids), points=data.items.filter(it=>set.has(it.id)).flatMap(it=>itemScreenPoints(data,it));
+  if(!points.length)return null;
+  const xs=points.map(p=>p[0]),ys=points.map(p=>p[1]);
+  const [l,r]=xs.reduce(([l,r],v)=>[Math.min(l,v),Math.max(r,v)],[Infinity,-Infinity]);
+  const [t,b]=ys.reduce(([t,b],v)=>[Math.min(t,v),Math.max(b,v)],[Infinity,-Infinity]);
+  return {l,r,t,b,c:[(l+r)/2,(t+b)/2]};
+}
+function rotateSelectionData(before,ids,pivot,degrees) {
+  const next=clone(before),set=new Set(ids),s=scales(before.view);
+  const pos=p=>{const z=rotatePixel([s.X(p.x),s.Y(p.y)],pivot,degrees);return {x:s.ix(z[0]),y:s.iy(z[1])};};
+  const normal=a=>((a+180)%360+360)%360-180;
+  for(const it of next.items.filter(i=>set.has(i.id))){
+    const orig=before.items.find(i=>i.id===it.id);
+    if(isShape(it)&&validPoint(orig.a)&&validPoint(orig.b)){
+      const center={x:(orig.a.x+orig.b.x)/2,y:(orig.a.y+orig.b.y)/2},mid=pos(center);
+      for(const p of [it.a,it.b]){p.x+=mid.x-center.x;p.y+=mid.y-center.y;}
+      it.angle=normal((orig.angle||0)+degrees);
+    }else if(it.type==='pen'){
+      it.pts=orig.pts.map(([x,y])=>{const p=pos({x,y});return [p.x,p.y];});
+    }else {
+      const ps=['point','text'].includes(it.type)?[it]:endpoints(it), os=['point','text'].includes(it.type)?[orig]:endpoints(orig);
+      ps.forEach((p,i)=>{const source=resolve(before,os[i]);if(!validPoint(source))return;const z=pos(source);p.x=z.x;p.y=z.y;if(p.ref&&!set.has(p.ref))delete p.ref;});
+      if(it.label)it.rot=normal((orig.rot||0)+degrees);
+    }
+  }
+  return next;
+}
+
+/* A pure rotation preserves scale. If it would clip a group that still fits
+   on the finite drawing surface, translate it just enough to keep it visible. */
+function keepRotatedSelectionVisible(data,ids) {
+  const b=selectionBounds(data,ids);if(!b)return data;
+  const shift=(lo,hi,max)=>hi-lo<=max-16?Math.max(8-lo,Math.min(max-8-hi,0)):0;
+  const dx=shift(b.l,b.r,W),dy=shift(b.t,b.b,H);if(!dx&&!dy)return data;
+  const sc=scales(data.view),ux=sc.ix(dx)-sc.ix(0),uy=sc.iy(dy)-sc.iy(0),set=new Set(ids);
+  for(const it of data.items.filter(i=>set.has(i.id))){
+    if(it.type==='pen')it.pts=it.pts.map(([x,y])=>[x+ux,y+uy]);
+    else for(const p of ['point','text'].includes(it.type)?[it]:endpoints(it)){if(validPoint(p)){p.x+=ux;p.y+=uy;}}
+  }
+  return data;
+}
 
 /* Screen-space polyline for any stroke (curves are Catmull-Rom splines). */
 function polyline(data, it) {
@@ -505,7 +742,7 @@ function arrowheadPoints(points) {
 }
 
 function intersections(data) {
-  const strokes = data.items.filter((i) => ['line', 'arrow', 'curve', 'curvedArrow'].includes(i.type)).map((i) => polyline(data, i));
+  const strokes = data.items.filter((i) => ['line', 'curve', ...ARROW_TYPES].includes(i.type)).map((i) => polyline(data, i));
   // the axes count too, so corners snap where a line meets them
   const v = data.view, s = scales(v);
   const x0 = s.X(Math.min(Math.max(0, v.xmin), v.xmax)), y0 = s.Y(Math.min(Math.max(0, v.ymin), v.ymax));
@@ -605,6 +842,7 @@ function draw(svg, data, selected = []) {
       if (!it.a || !it.b || ![it.a.x, it.a.y, it.b.x, it.b.y].every(Number.isFinite)) continue;
       const { x, y, w, h } = shapeBounds(s, it.a, it.b);
       const cx = x + w / 2, cy = y + h / 2;
+      if (Number.isFinite(it.angle)&&it.angle) g.setAttribute('transform', `rotate(${it.angle} ${cx} ${cy})`);
       if (isChart(it)) {
         el(g, 'rect', { x, y, width: w, height: h, fill: 'transparent', 'aria-hidden': 'true' });
         statDraw(g, it.chart, { x, y, w, h }, color, selected.includes(it.id), it.dashed);
@@ -668,9 +906,10 @@ function draw(svg, data, selected = []) {
       const d = 'M' + P.map((p) => p[0].toFixed(1) + ' ' + p[1].toFixed(1)).join(' L');
       el(g, 'path', { d, class: 'sg-hit' });
       el(g, 'path', { d, class: 'sg-stroke', style: `stroke:${color}` + (it.dashed ? ';stroke-dasharray:7 6' : '') });
-      if (it.type === 'arrow' || it.type === 'curvedArrow') {
-        const head = arrowheadPoints(P);
-        if (head) el(g, 'polygon', { points: head.map((p) => p.join(',')).join(' '),
+      if (ARROW_TYPES.includes(it.type)) {
+        const heads = [arrowheadPoints(P)];
+        if (isDoubleArrow(it)) heads.push(arrowheadPoints([...P].reverse()));
+        for (const head of heads) if (head) el(g, 'polygon', { points: head.map((p) => p.join(',')).join(' '),
           class: 'sg-arrowhead', style: `fill:${color}` });
       }
       const end = P[P.length - 1];
@@ -695,7 +934,7 @@ function draw(svg, data, selected = []) {
 
 /* ---------- editor ---------- */
 const TOOLS = [
-  ['select', 'Select', 'v'], ['point', 'Point', 'p'], ['line', 'Line', 'l'], ['arrow', 'Arrow', 'a'], ['curvedArrow', 'Curved Arrow', 'k'],
+  ['select', 'Select', 'v'], ['point', 'Point', 'p'], ['line', 'Line', 'l'], ['arrow', 'Arrow', 'a'], ['curvedArrow', 'Curved Arrow', 'k'], ['doubleArrow', 'Double Arrow', ''], ['doubleCurvedArrow', 'Double Curved Arrow', ''],
   ['curve', 'Curve', 'c'], ['fill', 'Fill', 'f'], ['pen', 'Pen', 'd'], ['text', 'Text', 't'], ['erase', 'Erase', 'e'],
 ];
 const HINTS = {
@@ -704,6 +943,8 @@ const HINTS = {
   line: 'Click the start, then the end (or drag). Clicking a point attaches the line to it.',
   arrow: 'Click the start, then the end (or drag).',
   curvedArrow: 'Click or tap the start, the bend, then the arrow tip. Use Select to drag the three points later.',
+  doubleArrow: 'Click or drag between two ends. Both ends have arrowheads.',
+  doubleCurvedArrow: 'Click the start, bend and end. Both curved ends have arrowheads.',
   curve: 'Click to add bends. Esc, Enter or double-click finishes the curve.',
   fill: 'Click each corner of the area. Click the first corner again, double-click or press Enter to fill. Pick a colour first or after.',
   pen: 'Hold and draw freehand.',
@@ -761,7 +1002,17 @@ class GraphEditor extends Modal {
 
     const bar = h(root, 'div', 'sg-bar');
     this.toolButtons = {};
-    for (const [id, name, key] of TOOLS) this.toolButtons[id] = button(bar, name, () => this.setTool(id), `Shortcut: ${key.toUpperCase()}`);
+    this.menuControllers = [];
+    this.doc = doc;
+    for (const [id, name, key] of TOOLS) {
+      if (id === 'arrow') {
+        this.arrowMenu = this.makeFlyout(bar, 'Arrow', h, ARROW_TYPES.map(type => {
+          const def = TOOLS.find(x=>x[0]===type);
+          return { id:type, label:def[1], shortcut:def[2], choose:()=>this.setTool(type) };
+        }));
+        for (const id of ARROW_TYPES) this.toolButtons[id] = this.arrowMenu.items[id];
+      } else if (!ARROW_TYPES.includes(id)) this.toolButtons[id] = button(bar, name, () => this.setTool(id), `Shortcut: ${key.toUpperCase()}`);
+    }
 
     this.shapeMenu = h(bar, 'select', 'sg-shapes');
     this.shapeMenu.setAttribute('aria-label', 'Shape tool');
@@ -786,20 +1037,13 @@ class GraphEditor extends Modal {
       if (kind) { this.commitInput(); this.openChart(kind); }
       this.chartMenu.value = '';
     });
-    this.insertChartMenu = h(bar, 'select', 'sg-chart-menu');
-    this.insertChartMenu.setAttribute('aria-label', 'Insert Charts');
-    this.insertChartMenu.title = 'Insert draggable and resizable bars or a distribution curve';
-    h(this.insertChartMenu, 'option', '', 'Insert Charts').value = '';
-    for (const [id, name] of Object.entries(CHART_TEMPLATES)) {
-      if (!isDistribution(id)) h(this.insertChartMenu, 'option', '', name).value = id;
-    }
-    const insertCurves = h(this.insertChartMenu, 'optgroup'); insertCurves.label = 'Distribution curves';
-    for (const [id, [name]] of Object.entries(DISTRIBUTIONS)) h(insertCurves, 'option', '', name).value = id;
-    this.insertChartMenu.addEventListener('change', () => {
-      const kind = this.insertChartMenu.value;
-      this.insertChartMenu.value = '';
-      if (kind) { this.commitInput(); this.insertChart(kind); this.focusStage(); }
-    });
+    const chartOption = (id,label) => ({id,label,choose:()=>this.insertChart(id)});
+    this.insertChartMenu = this.makeFlyout(bar, 'Insert Charts', h, [
+      ...Object.entries(CHART_TEMPLATES).filter(([id])=>!isDistribution(id)&&!isRegression(id)).map(([id,name])=>chartOption(id,name)),
+      {label:'Distribution curves', children:Object.entries(DISTRIBUTIONS).map(([id,[name]])=>chartOption(id,name))},
+      {label:'Linear regression', children:Object.entries(REGRESSION_TEMPLATES).map(([id,name])=>chartOption(id,name))}
+    ]);
+    this.insertChartButtons = this.insertChartMenu.items;
 
     this.editChartButton = h(bar, 'button', 'sg-chart-edit', 'Edit chart data');
     this.editChartButton.type = 'button';
@@ -820,6 +1064,7 @@ class GraphEditor extends Modal {
     button(bar2, 'Undo', () => this.undo(), 'Ctrl/Cmd+Z');
     button(bar2, 'Redo', () => this.redo(), 'Ctrl/Cmd+Shift+Z');
     this.selectAllButton = button(bar2, 'Select all', () => this.selectAll(), 'Ctrl/Cmd+A');
+    this.duplicateButton = button(bar2, 'Duplicate', () => this.duplicateSelection(), 'Ctrl/Cmd+D — duplicate selected elements');
     button(bar2, 'Delete', () => this.remove(...this.selected), 'Delete key');
     button(bar2, 'Axes', () => { this.panel.hidden = !this.panel.hidden; });
 
@@ -887,7 +1132,7 @@ class GraphEditor extends Modal {
     this.svg.addEventListener('pointercancel', (e) => {
       if (this.erasing?.pointer === e.pointerId) return this.finishErase(true);
       if (this.lasso?.pointer === e.pointerId) return this.finishLasso(true);
-      if (this.drag && isShape(this.item(this.drag.id))) this.data = this.drag.before;
+      if (this.drag?.rotateSelection || (this.drag && isShape(this.item(this.drag.id)))) this.data = this.drag.before;
       this.drag = null;
       if (isShape(this.draft)) this.draft = null;
       this.render();
@@ -911,13 +1156,18 @@ class GraphEditor extends Modal {
       this.selectAll();
       return false;
     });
-    this.scope.register(null, 'Escape', () => { this.escape(); return false; });
+    this.scope.register(null, 'Escape', () => { if((this.menuControllers||[]).some(m=>!m.panel.hidden)){this.closeMenus();this.focusStage();}else this.escape(); return false; });
     this.scope.register(null, 'Enter', (e) => {
       if (e.shiftKey) return true; // new line
       if (this.input) { this.commitInput(); return false; }
       if (this.typing(e.target)) return true;
       if (isPath(this.draft)) { this.finishPath(); return false; }
       return true;
+    });
+    for (const [name,action] of [['c','copySelection'],['v','pasteSelection'],['d','duplicateSelection']]) this.scope.register(['Mod'], name, e => {
+      if (e.defaultPrevented || this.input || this.typing(e.target) || this.chartDraft) return true;
+      if (action!=='pasteSelection' && !this.selected.length) return true;
+      this[action](); return false;
     });
     this.doc = doc;
     doc.addEventListener('keydown', this.keyHandler, true);
@@ -976,6 +1226,48 @@ class GraphEditor extends Modal {
     });
   }
 
+  /* Real hover submenus, with click/tap and keyboard-friendly buttons. */
+  makeFlyout(parent, label, h, options) {
+    const wrap=h(parent,'div','sg-flyout'); wrap.setAttribute('data-sg-menu','1');
+    const trigger=h(wrap,'button','sg-flyout-trigger',label+' ▾'); trigger.type='button';
+    trigger.setAttribute('aria-label',label);trigger.setAttribute('aria-expanded','false');trigger.setAttribute('aria-haspopup','true');
+    const panel=h(wrap,'div','sg-flyout-panel');panel.hidden=true;
+    const items={}, groups=[];
+    const closeGroups=(except=null)=>{for(const group of groups)if(group!==except){group.panel.hidden=true;group.button.setAttribute('aria-expanded','false');}};
+    const close=()=>{panel.hidden=true;trigger.setAttribute('aria-expanded','false');closeGroups();};
+    const open=()=>{for(const m of this.menuControllers)if(m!==ctl)m.close();panel.hidden=false;trigger.setAttribute('aria-expanded','true');
+      if(panel.getBoundingClientRect){panel.style.left='0';panel.style.right='auto';const b=panel.getBoundingClientRect(),w=wrap.ownerDocument.defaultView?.innerWidth||W;if(b.right>w-12){panel.style.left='auto';panel.style.right='0';}}};
+    const ctl={wrap,trigger,panel,items,close,open};this.menuControllers.push(ctl);
+    const leaf=(container,o)=>{
+      const b=h(container,'button','sg-flyout-item',o.label); b.type='button';
+      if(o.shortcut)b.title='Shortcut: '+o.shortcut.toUpperCase();
+      items[o.id]=b;b.addEventListener('click',()=>{close();this.commitInput();o.choose();this.focusStage();});
+      b.addEventListener('mouseenter',()=>{if(container===panel)closeGroups();});
+      return b;
+    };
+    for(const o of options){
+      if(!o.children){leaf(panel,o);continue;}
+      const groupWrap=h(panel,'div','sg-flyout-group');
+      const b=h(groupWrap,'button','sg-flyout-item sg-flyout-group-button',o.label+' ›');b.type='button';b.setAttribute('aria-expanded','false');
+      const sub=h(groupWrap,'div','sg-flyout-subpanel');sub.hidden=true;
+      const group={panel:sub,button:b};groups.push(group);
+      const expand=()=>{closeGroups(group);sub.hidden=false;b.setAttribute('aria-expanded','true');
+        if(sub.getBoundingClientRect){const w=wrap.ownerDocument.defaultView?.innerWidth||W;if(w>700){sub.style.left='100%';sub.style.right='auto';const box=sub.getBoundingClientRect();if(box.right>w-12){sub.style.left='auto';sub.style.right='100%';}}}};
+      groupWrap.addEventListener('mouseenter',expand);
+      b.addEventListener('click',expand);
+      b.addEventListener('keydown',e=>{if(e.key==='ArrowRight'){e.preventDefault();expand();sub.firstElementChild?.focus();}});
+      for(const child of o.children)leaf(sub,child);
+    }
+    wrap.addEventListener('mouseenter',open);
+    wrap.addEventListener('mouseleave',()=>{if(!wrap.contains?.(wrap.ownerDocument.activeElement))close();});
+    wrap.addEventListener('focusout',e=>{if(!wrap.contains?.(e.relatedTarget))close();});
+    trigger.addEventListener('click',open);
+    trigger.addEventListener('keydown',e=>{if(e.key==='ArrowDown'){e.preventDefault();open();panel.firstElementChild?.focus();}});
+    return ctl;
+  }
+
+  closeMenus(){for(const m of this.menuControllers||[])m.close();}
+
   insertChart(kind) {
     const color = this.color === 'ink' ? 'blue' : this.color;
     const shapes = chartTemplate(kind, this.data.view, color);
@@ -983,7 +1275,7 @@ class GraphEditor extends Modal {
     this.setTool('select');
     this.checkpoint();
     this.data.items.push(...shapes);
-    this.selected = [shapes[0].id];
+    this.selected = isRegression(kind) ? shapes.map(it=>it.id) : [shapes[0].id];
     this.render();
   }
 
@@ -1038,6 +1330,7 @@ class GraphEditor extends Modal {
     this.commitInput();
     if (isPath(this.draft)) this.finishPath(false);
     this.doc.removeEventListener('keydown', this.keyHandler, true);
+    this.closed=true;this.closeMenus();
     this.contentEl.textContent = '';
     if (!this.discard && serialize(this.data) !== this.original) this.onSave(this.data);
   }
@@ -1112,6 +1405,31 @@ class GraphEditor extends Modal {
 
   item(id) { return this.data.items.find((i) => i.id === id); }
   chosen() { return this.selected.map((id) => this.item(id)).filter(Boolean); }
+  copySelection(){
+    const payload=selectionSnapshot(this.data,this.selected);if(!validSnapshot(payload))return false;
+    selectionClipboard=payload;this.lastPasteKey=null;this.pasteCount=0;
+    try{const api=this.doc?.defaultView?.navigator?.clipboard;clipboardWrite=api?.writeText?Promise.resolve(api.writeText(JSON.stringify(payload))).then(()=>true,()=>false):Promise.resolve(false);}catch{clipboardWrite=Promise.resolve(false);}
+    return true;
+  }
+  pasteSnapshot(payload,duplicate=false){
+    if(!validSnapshot(payload)||this.closed||this.input||this.chartDraft)return false;
+    const key=JSON.stringify(payload);
+    const count=duplicate?1:(this.lastPasteKey===key?(this.pasteCount||0)+1:1);
+    const copies=freshCopies(payload,this.data,count);if(!copies.length)return false;
+    this.finishLasso(true);this.finishErase();this.draft=null;this.drag=null;
+    this.checkpoint();this.tool='select';this.data.items.push(...copies);this.selected=copies.map(it=>it.id);
+    if(!duplicate){this.lastPasteKey=key;this.pasteCount=count;}
+    this.render();this.focusStage();return true;
+  }
+  async pasteSelection(){
+    const api=this.doc?.defaultView?.navigator?.clipboard;
+    let payload=selectionClipboard;
+    if(api?.readText){
+      try{await clipboardWrite;const fromSystem=parseSelection(await api.readText());if(fromSystem)payload=fromSystem;else if(await clipboardWrite)return false;}catch{/* use in-app clipboard if denied */}
+    }
+    return this.pasteSnapshot(payload);
+  }
+  duplicateSelection(){return this.pasteSnapshot(selectionSnapshot(this.data,this.selected),true);}
   restyle(key, val) { const list = this.chosen(); if (list.length) { this.checkpoint(); for (const it of list) it[key] = val; } }
 
   currentFontSize(it) {
@@ -1282,6 +1600,13 @@ class GraphEditor extends Modal {
     e.preventDefault();
     this.stage.focus({ preventScroll: true }); // so Delete and shortcuts act on the graph
     if (this.input) { this.commitInput(); this.last = null; return; }
+    this.closeMenus();
+    if(this.tool==='select'&&e.target.hasAttribute('data-group-rotate')&&this.selected.length){
+      const pivot=[+e.target.getAttribute('data-px'),+e.target.getAttribute('data-py')],start=this.pixel(e);
+      this.drag={rotateSelection:true,pivot,start,before:clone(this.data),ids:[...this.selected],pointer:e.pointerId};
+      try{this.svg.setPointerCapture(e.pointerId);}catch{}
+      return;
+    }
     const group = e.target.closest('[data-id]'), id = group && group.getAttribute('data-id');
     const onHandle = e.target.hasAttribute('data-handle') || e.target.hasAttribute('data-rotate');
     // Modified clicks must not be mistaken for rename/double-clicks on nearby objects.
@@ -1331,7 +1656,7 @@ class GraphEditor extends Modal {
       const q = last && resolve(this.data, last);
       if (!q || Math.hypot(s.X(q.x) - s.X(p.x), s.Y(q.y) - s.Y(p.y)) > 6) {
         this.draft.pts.push(this.endpoint(p));
-        if (this.tool === 'curvedArrow' && this.draft.pts.length === 3) return this.finishPath(false);
+        if (isCurvedArrow({type:this.tool}) && this.draft.pts.length === 3) return this.finishPath(false);
       }
     } else if (isShape({ type: this.tool })) {
       if (this.draft) {
@@ -1362,6 +1687,15 @@ class GraphEditor extends Modal {
       return this.sweepErase(e);
     }
     const d = this.draft;
+    if (this.drag?.rotateSelection){
+      const g=this.drag;if(e.pointerId!==g.pointer)return;
+      const q=this.pixel(e),c=g.pivot;
+      const deg=(Math.atan2(q[1]-c[1],q[0]-c[0])-Math.atan2(g.start[1]-c[1],g.start[0]-c[0]))*180/Math.PI;
+      const angle=e.shiftKey?Math.round(deg/15)*15:deg;
+      if(Math.abs(angle)<.15&&!g.moved)return;
+      g.moved=true;g.angle=angle;this.data=keepRotatedSelectionVisible(rotateSelectionData(g.before,g.ids,c,angle),g.ids);
+      this.render();return;
+    }
     if (this.drag) {
       const g = this.drag, it = this.item(g.id), [px, py] = this.pixel(e), s = scales(this.data.view);
       const dpx = px - g.start[0], dpy = py - g.start[1];
@@ -1384,18 +1718,25 @@ class GraphEditor extends Modal {
         }
       }
       else if (g.pivot) {
-        let a = (Math.atan2(px - g.pivot[0], g.pivot[1] - py) * 180) / Math.PI;
+        let [lx,ly]=[px,py];if(isShape(it)&&it.angle){const b=shapeBounds(s,it.a,it.b);[lx,ly]=rotatePixel([px,py],[b.x+b.w/2,b.y+b.h/2],-it.angle);}
+        let a = (Math.atan2(lx - g.pivot[0], g.pivot[1] - ly) * 180) / Math.PI;
         a = e.shiftKey ? Math.round(a / 15) * 15 : Math.round(a);
         it.rot = a;
       }
-      else if (g.label) { it.dx = Math.round((g.orig.dx || 0) + dpx); it.dy = Math.round((g.orig.dy || 0) + dpy); }
+      else if (g.label) { const [ux,uy]=isShape(it)&&it.angle?rotatePixel([dpx,dpy],[0,0],-it.angle):[dpx,dpy];it.dx = Math.round((g.orig.dx || 0) + ux); it.dy = Math.round((g.orig.dy || 0) + uy); }
       else if (g.handle !== null) {
         const p = this.locate(e, it.id);
         if (isShape(it)) {
-          const origin = it[g.handle ? 'a' : 'b'];
-          const corner = shapeCorner(this.data.view, it.type, origin, p);
-          const bounds = shapeBounds(s, origin, corner);
-          if (bounds.w >= 4 && bounds.h >= 4) it[g.handle ? 'b' : 'a'] = corner;
+          const original=g.orig,box=shapeBounds(s,original.a,original.b),center=[box.x+box.w/2,box.y+box.h/2];
+          const angle=original.angle||0, local=rotatePixel([s.X(p.x),s.Y(p.y)],center,-angle);
+          const origin=original[g.handle?'a':'b'];
+          const corner=shapeCorner(this.data.view,it.type,origin,{x:s.ix(local[0]),y:s.iy(local[1])});
+          const bounds=shapeBounds(s,origin,corner);
+          if(bounds.w>=4&&bounds.h>=4){
+            const mid=[bounds.x+bounds.w/2,bounds.y+bounds.h/2],newMid=rotatePixel(mid,center,angle);
+            const dx=s.ix(newMid[0])-s.ix(mid[0]),dy=s.iy(newMid[1])-s.iy(mid[1]);
+            it[g.handle?'a':'b']={x:origin.x+dx,y:origin.y+dy};it[g.handle?'b':'a']={x:corner.x+dx,y:corner.y+dy};
+          }
         } else if (isPath(it)) it.pts[g.handle] = this.endpoint(p);
         else it[g.handle ? 'b' : 'a'] = this.endpoint(p);
       } else if (it.type === 'point' || it.type === 'text') { const p = this.locate(e, it.id); it.x = p.x; it.y = p.y; }
@@ -1426,6 +1767,7 @@ class GraphEditor extends Modal {
       if (this.erasing.pointer !== e.pointerId) return;
       this.sweepErase(e); return this.finishErase();
     }
+    if(this.drag?.rotateSelection&&e.pointerId!==this.drag.pointer)return;
     if (this.drag) {
       const g = this.drag; this.drag = null;
       if (g.moved) this.checkpoint(g.before);
@@ -1510,7 +1852,7 @@ class GraphEditor extends Modal {
     const node = this.svg.querySelector(`[data-id="${id}"]`);
     let x, y;
     const label = node && node.querySelector('[data-label]');
-    if (label) { x = label.getAttribute('x'); y = label.getAttribute('y'); }
+    if (label) { x = +label.getAttribute('x'); y = +label.getAttribute('y'); if(isShape(it)&&it.angle){const b=shapeBounds(scales(this.data.view),it.a,it.b);[x,y]=rotatePixel([x,y],[b.x+b.w/2,b.y+b.h/2],it.angle);} }
     else if (it.type === 'point' || it.type === 'text') { const s = scales(this.data.view); x = s.X(it.x) + 9; y = s.Y(it.y) - 9; }
     else if (isShape(it)) { const b = shapeBounds(scales(this.data.view), it.a, it.b); x = b.x + b.w / 2; y = b.y + b.h / 2; }
     else { const P = polyline(this.data, it); [x, y] = P[P.length - 1]; }
@@ -1547,7 +1889,7 @@ class GraphEditor extends Modal {
 
   focusStage() { if (this.stage) this.stage.focus({ preventScroll: true }); }
 
-  typing(target) { return !!target && (target.tagName === 'SELECT' || target.tagName === 'TEXTAREA' || (target.tagName === 'INPUT' && target.type !== 'checkbox')); }
+  typing(target) { return !!target && (target.isContentEditable || target.tagName === 'SELECT' || target.tagName === 'TEXTAREA' || (target.tagName === 'INPUT' && target.type !== 'checkbox')); }
 
   commitInput(save = true) {
     const p = this.input;
@@ -1561,6 +1903,7 @@ class GraphEditor extends Modal {
 
   /* Esc: end the shape being drawn (staying in the tool), then clear selection, then Select mode, then close. */
   escape() {
+    if(this.drag?.rotateSelection){this.data=this.drag.before;this.drag=null;return this.render();}
     if (this.lasso) return this.finishLasso(true);
     if (this.erasing) return this.finishErase(true);
     if (this.chartDraft) return this.closeChart();
@@ -1572,6 +1915,7 @@ class GraphEditor extends Modal {
   }
 
   key(e) {
+    if(e.defaultPrevented || this.closed || (this.contentEl?.contains && e.target && !this.contentEl.contains(e.target) && e.target!==this.doc?.body))return;
     const stop = () => { e.preventDefault(); e.stopPropagation(); };
     if (this.chartDraft && this.chartForm.panel.contains(e.target)) {
       if (e.key === 'Escape') { stop(); this.closeChart(); }
@@ -1583,7 +1927,11 @@ class GraphEditor extends Modal {
       return;
     }
     if (this.typing(e.target)) return;
+    if(e.key==='Escape'&&(this.menuControllers||[]).some(m=>!m.panel.hidden)){stop();this.closeMenus();this.focusStage();return;}
     const k = e.key.toLowerCase(), mod = e.ctrlKey || e.metaKey;
+    if(mod&&k==='c'&&this.selected.length){stop();return this.copySelection();}
+    if(mod&&k==='v'){stop();return this.pasteSelection();}
+    if(mod&&k==='d'&&this.selected.length){stop();return this.duplicateSelection();}
     if (mod && k === 'z') { stop(); return e.shiftKey ? this.redo() : this.undo(); }
     if (mod && k === 'y') { stop(); return this.redo(); }
     if (mod && k === 'a') { stop(); return this.selectAll(); }
@@ -1618,7 +1966,20 @@ class GraphEditor extends Modal {
       data = Object.assign({}, this.data, { items: [...this.data.items, ghost] });
     }
     draw(this.svg, data, this.selected);
+    if(this.tool==='select'&&this.selected.length){
+      const bounds=selectionBounds(data,this.selected);
+      if(bounds){
+        const {l,r,t,b,c}=bounds, x=Math.max(15,Math.min(W-15,c[0])), y=Math.max(15,t-30);
+        if(this.selected.length>1)el(this.svg,'rect',{x:l-5,y:t-5,width:Math.max(10,r-l+10),height:Math.max(10,b-t+10),class:'sg-group-outline','pointer-events':'none'});
+        el(this.svg,'line',{x1:x,y1:y+10,x2:c[0],y2:t-5,class:'sg-stem','pointer-events':'none'});
+        const handle=el(this.svg,'circle',{cx:x,cy:y,r:13,class:'sg-group-rotate','data-group-rotate':'1','data-px':c[0],'data-py':c[1],role:'button','aria-label':'Rotate selected elements; hold Shift to snap'});
+        el(handle,'title',{},'Rotate selection • Hold Shift for 15° steps');
+        el(this.svg,'path',{d:`M ${x+6} ${y+3} A 7 7 0 1 1 ${x+5} ${y-5} M ${x+1} ${y-5} L ${x+6} ${y-5} L ${x+6} ${y-10}`,class:'sg-group-rotate-icon','pointer-events':'none'});
+        if(this.drag?.rotateSelection&&Number.isFinite(this.drag.angle))el(this.svg,'text',{x:Math.min(W-45,x+18),y:y+4,class:'sg-label','pointer-events':'none'},Math.round(this.drag.angle)+'°');
+      }
+    }
     for (const id in this.toolButtons) this.toolButtons[id].classList.toggle('sg-on', id === this.tool);
+    this.arrowMenu?.trigger.classList.toggle('sg-on',ARROW_TYPES.includes(this.tool));
     this.shapeMenu.value = isShape({ type: this.tool }) ? this.tool : '';
     this.shapeMenu.classList.toggle('sg-on', !!this.shapeMenu.value);
     for (const c in this.swatches) this.swatches[c].classList.toggle('sg-on', c === this.color);
@@ -1628,8 +1989,9 @@ class GraphEditor extends Modal {
     this.editChartButton.hidden = !chartSelected;
     this.refreshFontSize();
     this.selectAllButton.disabled = !this.data.items.length;
+    if(this.duplicateButton)this.duplicateButton.disabled=!this.selected.length;
     this.status.textContent = this.selected.length > 1
-      ? `${this.selected.length} objects selected. Drag to move together or Shift+click to remove an object.`
+      ? `${this.selected.length} objects selected. Drag to move, or use the round handle to rotate. Shift snaps to 15°.`
       : chartSelected ? 'Drag to move, use corners to resize. Edit chart data to change the values.' : HINTS[this.tool];
   }
 }
@@ -1840,4 +2202,4 @@ class SketchGraphPlugin extends Plugin {
 }
 
 module.exports = SketchGraphPlugin;
-module.exports.internals = { GraphEditor, removeBlock, duplicateBlock, replaceBlock, parse, serialize, block, blank, statData, histogramBins, statBox, arrowheadPoints, polyline, distributionDensity, distributionSpec, fontSizeOf, supportsFontSize, selectionOutline, outlineContains };
+module.exports.internals = { GraphEditor, removeBlock, duplicateBlock, replaceBlock, parse, serialize, block, blank, statData, histogramBins, statBox, arrowheadPoints, polyline, distributionDensity, distributionSpec, fontSizeOf, supportsFontSize, selectionOutline, outlineContains, REGRESSION_TEMPLATES, regressionTemplate, ordinaryLeastSquares, selectionSnapshot, freshCopies, parseSelection, rotateSelectionData, selectionBounds };

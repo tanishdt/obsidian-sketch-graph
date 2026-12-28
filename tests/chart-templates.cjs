@@ -46,8 +46,8 @@ e.onOpen();
 e.pixel = (ev) => [ev.clientX, ev.clientY];
 e.snap = false;
 assert.equal(e.chartMenu.firstChild.textContent, 'Generate Charts');
-assert.equal(e.insertChartMenu.firstChild.textContent, 'Insert Charts');
-const select = (menu, value) => { menu.value = value; menu.fire('change'); assert.equal(menu.value, ''); };
+assert.equal(e.insertChartMenu.trigger.getAttribute('aria-label'), 'Insert Charts');
+const select = (menu, value) => { if(menu.items){menu.items[value].fire('click');assert.equal(menu.panel.hidden,true);}else{menu.value=value;menu.fire('change');assert.equal(menu.value,'');} };
 for (const [kind, count] of [['bar', 4], ['horizontal', 4], ['histogram', 6]]) {
   select(e.insertChartMenu, kind);
   const items = e.data.items.slice(1);
