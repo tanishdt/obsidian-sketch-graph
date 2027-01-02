@@ -48,8 +48,26 @@ const save=all(latest.contentEl).find(n=>n.textContent==='Save');save.fire('clic
 assert.equal(saved[0].path,'Synthetic note.md');assert.equal(saved[0].line,4);
 assert.deepEqual(saved[0].data.items.slice(0,data.items.length),data.items);
 edit.fire('click');assert.deepEqual(latest.data,saved[0].data);latest.close();assert.equal(saved.length,1);
+// Three-level navigation through the actual rendered toolbar, including keyboard and touch.
+edit.fire('click');const menu=latest.insertChartMenu;
+const oldGraph=structuredClone(latest.data);menu.trigger.fire('click');
+const derButton=all(menu.panel).find(n=>n.textContent==='Derivatives ›');
+assert.ok(derButton);derButton.fire('click');
+const category=all(menu.panel).find(n=>n.textContent==='Options ▾');
+const futures=all(menu.panel).find(n=>n.textContent==='Futures ▾');
+assert.ok(category&&futures);category.fire('keydown',{key:'ArrowRight'});
+assert.equal(category.getAttribute('aria-expanded'),'true');
+futures.fire('pointerup',{pointerType:'touch'});assert.equal(futures.getAttribute('aria-expanded'),'true');assert.equal(category.getAttribute('aria-expanded'),'false');
+category.fire('click');menu.items.dCallLong.fire('click');
+assert.equal(menu.panel.hidden,true);assert.ok(latest.data.items.length>oldGraph.items.length);
+assert.equal(latest.selected.length,latest.data.items.length-oldGraph.items.length);
+assert.deepEqual(latest.data.items.slice(0,oldGraph.items.length),oldGraph.items);
+latest.undo();assert.deepEqual(latest.data,oldGraph);
+latest.redo();const derivativeGraph=structuredClone(latest.data);
+all(latest.contentEl).find(n=>n.textContent==='Save').fire('click');assert.equal(saved.length,2);
+edit.fire('click');assert.deepEqual(latest.data,derivativeGraph);latest.close();
 failNext=true;const originalError=console.error;console.error=()=>{};
 try{edit.fire('click');}finally{console.error=originalError;}
 assert.equal(latest.graphReady,false);assert.ok(all(latest.contentEl).some(n=>n.textContent?.includes('original graph has not been changed')));
-all(latest.contentEl).find(n=>n.textContent==='Close').fire('click');assert.equal(saved.length,1);
+all(latest.contentEl).find(n=>n.textContent==='Close').fire('click');assert.equal(saved.length,2);
 console.log('Actual Edit graph → modal → Save/reopen, unchanged close, legacy graph preservation, and initialization failure no-save guard passed with getter-only Modal.doc.');

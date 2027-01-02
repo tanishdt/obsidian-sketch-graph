@@ -8,7 +8,9 @@ Make a two- or three-set Venn diagram for probability, sketch a flow with boxes 
 
 ## Latest release
 
-[1.13.3](https://github.com/tanishdt/obsidian-sketch-graph/releases/tag/1.13.3)
+[1.14.0](https://github.com/tanishdt/obsidian-sketch-graph/releases/tag/1.14.0)
+
+- **Derivatives:** 70 editable templates organized under Insert Charts → Derivatives → eight categories. Includes separate call/put buyer and seller, payoff versus profit, forwards, futures, swaps, valuation, parity, binomial trees, and optional strategies. All templates are editable, support group movement, resizing, copy/paste and undo.
 
 - **Proportional resize:** Select any individual element or press Ctrl/Cmd+A to select the whole drawing. Drag any of the four square handles to scale positions, shapes, text, stroke sizes and spacing together. The opposite corner remains fixed; drag the group interior to move, or use the round handle to rotate. Undo restores the original sizing.
 
@@ -48,6 +50,29 @@ The starter data are illustrative, not market data. The OLS line, R² and interv
 
 ![Regression submenu shown in a disposable browser test of the editor](docs/regression-menu.webp)
 
+
+### Derivatives templates
+
+Open **Edit graph → Insert Charts → Derivatives**. Hover over a category with a mouse, or tap it on mobile. Each template inserts an editable group with its own axes, legend and illustrative values.
+
+| Category | What is included |
+| --- | --- |
+| Options (10) | Long and short calls and puts, separate payoff and profit, break-even, comparisons and moneyness |
+| Forwards (12) | Long/short, hedge, spot/forward relationships, FX parity, cost of carry, mark-to-market and FRAs |
+| Futures (8) | Buyer/seller, comparison, convergence, daily settlement and margin calls, rate pricing and convexity comparison |
+| Swaps & credit (7) | Fixed payer/receiver, net payments, swaps vs FRAs, spot/forward/par curves, CDS |
+| Option valuation (8) | Time value, underlying, strike, volatility, maturity, and European no-arbitrage bounds |
+| Replication & parity (11) | Protective put, fiduciary call, synthetic positions, put–call forward parity, credit exposure and equity/debt |
+| Binomial model (4) | One-period stock, call, put and riskless hedge diagrams |
+| Option strategies (10) | Covered call, spreads, straddles, strangles, butterfly, iron condor, collar (supplementary, not represented as Level I requirements) |
+
+**Payoff is not profit.** For individual options, the dashed line is terminal payoff before premium, the solid line is profit including the illustrative premium (ignoring financing and fees), and the green dot marks break-even. Charts use example parameters, not actual investment pricing. Option valuation plots use an illustrative European, no-dividend model; the time-to-maturity comparison sets the interest rate to zero to avoid implying that all European puts increase monotonically with time.
+
+![Derivatives category menu (isolated Chromium editor test)](docs/derivatives-menu.webp)
+
+![Long call: payoff and profit at expiry](docs/derivatives-call.webp)
+
+All lines, point markers, labels and other primitives are independently editable. Drag the selected group to move it, use the corner handles to resize it, drag the circular handle to rotate it, or copy/duplicate it. Undo once removes the template. The chart is intentionally not a live financial calculator: changing its text or moving a line does not recalculate the rest. In an empty drawing, the background axes are hidden so the template's own axes are legible; inserting into an existing graph preserves the existing axes and items. To remove background grid/axes, use **Axes**. Source alignment and assumptions: [CFA derivatives coverage](docs/CFA-derivatives-charts.md).
 
 ## Venn diagrams
 

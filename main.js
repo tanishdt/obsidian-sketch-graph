@@ -187,18 +187,273 @@ function regressionTemplate(kind, view, color) {
   return items;
 }
 
+// Illustrative, formula-driven derivatives diagrams; all primitives remain editable.
+// Source concepts: CFA 2027 Level I Derivatives LM2, LM4–10 (see docs).
+const DERIVATIVE_GROUPS = {
+  'Options': {
+    dCallLong:'Call buyer (long call)', dCallShort:'Call seller (short call)',
+    dPutLong:'Put buyer (long put)', dPutShort:'Put seller (short put)',
+    dCallCompare:'Call buyer vs seller', dPutCompare:'Put buyer vs seller',
+    dMoneynessCall:'Call moneyness at expiry', dMoneynessPut:'Put moneyness at expiry',
+    dOptionVsForward:'Long call vs long forward', dShortPutVsForward:'Short put vs long forward',
+  },
+  'Forwards': {
+    dForwardLong:'Forward buyer (long)', dForwardShort:'Forward seller (short)',
+    dForwardCompare:'Long vs short forward', dForwardHedge:'Long asset + short forward hedge',
+    dForwardSpot:'Spot vs forward price (cost of carry)', dForwardConvergence:'Forward price converges to spot',
+    dForwardMTM:'Forward value at different spot prices', dCarryTenor:'Forward price by maturity (carry and income)', dFXForward:'FX forward vs spot (interest parity)',
+    dFRALong:'FRA buyer (pay fixed)', dFRAShort:'FRA seller (receive fixed)', dFRATimeline:'FRA contract and settlement timeline',
+  },
+  'Futures': {
+    dFutureLong:'Futures buyer (long)', dFutureShort:'Futures seller (short)',
+    dFutureCompare:'Long vs short futures', dFutureConvergence:'Futures convergence and basis',
+    dFutureMargin:'Daily settlement / margin balance', dFutureMarginCall:'Daily settlement and margin call', dConvexity:'Interest rate futures vs FRA convexity', dFutureRate:'Interest rate futures (price vs rate)',
+  },
+  'Swaps & credit': {
+    dSwapPayFixed:'Interest rate swap — pay fixed', dSwapReceiveFixed:'Interest rate swap — receive fixed',
+    dSwapCompare:'Fixed payer vs receiver', dSwapTimeline:'Swap cash-flow timeline',
+    dSwapCurve:'Spot, forward and par swap curves', dSwapFRA:'Swap vs series of FRAs', dCDS:'Credit default swap cash flows',
+  },
+  'Option valuation': {
+    dCallTime:'Call exercise value and time value', dPutTime:'Put exercise value and time value',
+    dOptionUnderlying:'Call and put value vs spot', dOptionStrike:'Call and put value vs strike',
+    dOptionVol:'Option value vs volatility', dOptionMaturity:'Option value vs time to maturity (r = 0)',
+    dCallBounds:'European call value bounds', dPutBounds:'European put value bounds',
+  },
+  'Replication & parity': {
+    dProtectivePut:'Protective put', dFiduciaryCall:'Fiduciary call',
+    dParity:'Put–call parity portfolios', dSyntheticForward:'Synthetic long forward (call − put)',
+    dSyntheticPut:'Synthetic put (call + bond − stock)', dSyntheticCall:'Synthetic call (put + stock − bond)',
+    dSyntheticStock:'Synthetic stock (call − put + bond)', dSyntheticBond:'Synthetic bond (stock + put − call)',
+    dForwardParity:'Put–call forward parity', dCreditExposure:'Option vs forward counterparty exposure',
+    dEquityDebt:'Shareholder and debtholder payoffs',
+  },
+  'Binomial model': {
+    dBinomialStock:'One-period underlying price tree', dBinomialCall:'One-period call valuation tree',
+    dBinomialPut:'One-period put valuation tree', dBinomialHedge:'Riskless hedged portfolio',
+  },
+  'Option strategies (beyond Level I)': {
+    dCoveredCall:'Covered call', dBullCall:'Bull call spread', dBearPut:'Bear put spread',
+    dLongStraddle:'Long straddle', dShortStraddle:'Short straddle', dLongStrangle:'Long strangle',
+    dShortStrangle:'Short strangle', dButterfly:'Long call butterfly', dIronCondor:'Iron condor',
+    dCollar:'Protective collar',
+  },
+};
+const DERIVATIVE_TEMPLATES = Object.assign({}, ...Object.values(DERIVATIVE_GROUPS));
+const isDerivative = kind => Object.hasOwn(DERIVATIVE_TEMPLATES,kind);
+const callPayoff=(s,k=100)=>Math.max(s-k,0);
+const putPayoff=(s,k=100)=>Math.max(k-s,0);
+function derivativeOption(s,k=100,t=1,vol=.25,r=.04) {
+  if(t<=0) return {c:callPayoff(s,k),p:putPayoff(s,k)};
+  const pv=k*Math.exp(-r*t);
+  if(s<=0)return {c:0,p:pv};
+  if(vol<=0)return {c:Math.max(s-pv,0),p:Math.max(pv-s,0)};
+  const d1=(Math.log(s/k)+(r+vol*vol/2)*t)/(vol*Math.sqrt(t)),d2=d1-vol*Math.sqrt(t);
+  return {c:s*normalCDF(d1)-pv*normalCDF(d2),p:pv*normalCDF(-d2)-s*normalCDF(-d1)};
+}
+function derivativeTemplate(kind,view,color='blue') {
+  if(!isDerivative(kind))return [];
+  const p=(a,b)=>({x:view.xmin+(view.xmax-view.xmin)*a,y:view.ymin+(view.ymax-view.ymin)*b});
+  const items=[], add=(obj)=>items.push({id:uid(),...obj});
+  const label=(a,b,text,paint='ink',fontSize=13)=>add({type:'text',...p(a,b),color:paint,label:text,fontSize});
+  const line=(a,b,c,d,paint='ink',dashed=false)=>add({type:'line',a:p(a,b),b:p(c,d),color:paint,dashed,label:''});
+  const dot=(a,b,paint=color)=>add({type:'point',...p(a,b),color:paint,label:''});
+  const arrow=(a,b,c,d,paint='ink')=>add({type:'arrow',a:p(a,b),b:p(c,d),color:paint,label:''});
+  const title=DERIVATIVE_TEMPLATES[kind];
+  label(.04,.96,title,'ink',17);
+  // Standalone plotted axes and unit labels: do not reinterpret the host graph's axes.
+  // Exact piecewise-linear segments at every strike; smooth series sampled into a single pen path.
+  const sample=(lo,hi,n=48)=>Array.from({length:n+1},(_,i)=>lo+(hi-lo)*i/n);
+  function plot({xs,series,xticks,yticks,xname='Underlying price at expiry',yname='Amount per unit',note='',legend=true, markers=[]}) {
+    const xmin=xs[0],xmax=xs.at(-1),values=series.flatMap(z=>xs.map(z.f));
+    let ymin=yticks?Math.min(...yticks,...values):Math.min(0,...values),ymax=yticks?Math.max(...yticks,...values):Math.max(0,...values);
+    if(ymin===ymax){ymin-=1;ymax+=1;}
+    const nice=(n)=>{const m=10**Math.floor(Math.log10(Math.abs(n)||1));return Math.ceil(n/m)*m;};
+    if(!yticks){const mag=nice(Math.max(Math.abs(ymin),Math.abs(ymax)));ymin=ymin<0?-mag:0;ymax=ymax>0?mag:0;yticks=sample(ymin,ymax,ymin<0&&ymax>0?4:2);}
+    const x=v=>.16+.77*(v-xmin)/(xmax-xmin),y=v=>.23+.54*(v-ymin)/(ymax-ymin);
+    const fmt=n=>Number(n.toFixed(2)).toString();
+    line(.16,.23,.16,.79);line(.16,.23,.94,.23);
+    label(.035,.815,yname,'ink',12);label(.50,.09,xname,'ink',12);
+    for(const v of xticks||sample(xmin,xmax,4)){const a=x(v);line(a,.23,a,.221);label(a-.019,.18,fmt(v),'ink',11);}
+    for(const v of yticks){const b=y(v);line(.15,b,.16,b);label(.055,b-.008,fmt(v),'ink',11);}
+    if(ymin<=0 && ymax>=0 && ymin!==0)line(.16,y(0),.93,y(0),'ink',true);
+    if(legend)series.forEach((z,i)=>{const a=.04+(i%2)*.47,b=.89-Math.floor(i/2)*.04;line(a,b,a+.05,b,z.paint||color,!!z.dashed);label(a+.06,b-.007,z.name,z.paint||color,11);});
+    for(const z of series){
+      const pts=xs.map(v=>[x(v),y(z.f(v))]);
+      if(z.smooth){add({type:'pen',pts:pts.map(([a,b])=>{const q=p(a,b);return [q.x,q.y]}),color:z.paint||color,dashed:!!z.dashed,label:''});}
+      else for(let i=0;i<pts.length-1;i++)line(...pts[i],...pts[i+1],z.paint||color,!!z.dashed);
+      if(z.dot)pts.forEach(([a,b])=>dot(a,b,z.paint||color));
+    }
+    for(const m of markers){const a=x(m.x),b=y(m.y);line(a,.23,a,.77,'ink',true);dot(a,b,'green');label(a+.018,b+.025,m.label,'green',11);}
+    if(note)label(.04,.025,note,'ink',11);
+  }
+  const price=[0,100,200], ticks=[0,50,100,150,200];
+  const c=s=>callPayoff(s),put=s=>putPayoff(s),fwd=s=>s-100;
+  const opt={
+    dCallLong:[c,10,'Buyer: max(S − K, 0) − premium','B/E 110; max loss 10'],
+    dCallShort:[s=>-c(s),-10,'Seller: premium − max(S − K, 0)','B/E 110; max gain 10'],
+    dPutLong:[put,10,'Buyer: max(K − S, 0) − premium','B/E 90; max loss 10'],
+    dPutShort:[s=>-put(s),-10,'Seller: premium − max(K − S, 0)','B/E 90; max gain 10']
+  };
+  if(opt[kind]){
+    const [f,premium,formula,be]=opt[kind];
+    plot({xs:price,xticks:ticks,series:[{f:s=>f(s)-premium,name:'Profit (premium included)',paint:color},{f,name:'Payoff (before premium)',paint:'orange',dashed:true}],note:'K = 100 • premium = 10 • '+be+'. '+formula,yname:'Payoff / profit',markers:[{x:kind.startsWith('dCall')?110:90,y:0,label:'B/E'}]});
+    return items;
+  }
+  const cmp=(xs,series,note,xname,yname,xticks,yticks)=>plot({xs,series,note,xname,yname,xticks,yticks});
+  const pair=(a,b,note,xs=price,xname='Underlying price at expiry',yname='Profit / payoff',xticks=ticks)=>cmp(xs,[{f:a,name:'Buyer / long',paint:color},{f:b,name:'Seller / short',paint:'red'}],note,xname,yname,xticks);
+  if(kind==='dCallCompare'||kind==='dPutCompare'){const f=kind==='dCallCompare'?c:put;pair(s=>f(s)-10,s=>10-f(s),'K = 100, premium = 10; buyer and seller profits sum to zero.');return items;}
+  if(kind==='dMoneynessCall'||kind==='dMoneynessPut'){
+    const isCall=kind==='dMoneynessCall';
+    cmp(price,[{f:isCall?c:put,name:'Intrinsic payoff at expiry',paint:color}],isCall?'S < K: OTM • S = K: ATM • S > K: ITM':'S < K: ITM • S = K: ATM • S > K: OTM','Underlying price at expiry','Exercise value',ticks);return items;
+  }
+  if(['dForwardLong','dForwardShort','dFutureLong','dFutureShort','dForwardCompare','dFutureCompare'].includes(kind)){
+    const both=kind.endsWith('Compare'),short=kind.endsWith('Short'),fut=kind.startsWith('dFuture');
+    const note=fut?'Initial futures price = 100; cumulative daily settlement, ignoring interest.':'Delivery price = 100; payoff at maturity (zero initial contract value).';
+    if(both)pair(fwd,s=>-fwd(s),note);
+    else cmp(price,[{f:short?s=>-fwd(s):fwd,name:short?'Short payoff':'Long payoff',paint:color}],note,'Underlying price at expiry','Payoff',ticks);
+    return items;
+  }
+  if(kind==='dOptionVsForward'||kind==='dShortPutVsForward'){
+    cmp(price,[{f:fwd,name:'Long forward payoff',paint:color},{f:kind==='dOptionVsForward'?c:s=>-put(s),name:kind==='dOptionVsForward'?'Long call payoff':'Short put payoff',paint:'orange'}],'Same strike/delivery price = 100; option premium excluded.','Underlying price at expiry','Payoff',ticks);return items;
+  }
+  if(kind==='dForwardHedge'){
+    cmp(price,[{f:s=>s-100,name:'Long asset profit',paint:color},{f:s=>100-s,name:'Short forward payoff',paint:'red'},{f:()=>0,name:'Combined profit',paint:'green'}],'Asset bought at 100 and forward delivery price 100; zero carry assumed.','Underlying price at expiry','Profit',ticks);return items;
+  }
+  if(kind==='dForwardSpot'||kind==='dFXForward'){
+    const rate=kind==='dFXForward'?1.04/1.02:1.04;
+    cmp([0,100,200],[{f:s=>s,name:'Spot price',paint:'orange',dashed:true},{f:s=>s*rate,name:'Forward price',paint:color}],kind==='dFXForward'?'Domestic rate 4%, foreign rate 2%, 1 year; F = S × 1.04 / 1.02.':'1 year, risk-free rate 4%, no income/storage; F = S × 1.04.','Spot price','Forward price',ticks);return items;
+  }
+  if(kind==='dCarryTenor'){
+    const xs=sample(0,5,20);cmp(xs,[{f:t=>100*(1.04)**t,name:'No income: carry = 4%',paint:color,smooth:true},{f:t=>100*(1.04/1.06)**t,name:'Income yield 6% > carry',paint:'orange',smooth:true},{f:()=>100,name:'Spot today = 100',paint:'green',dashed:true,smooth:true}],'Illustration: F = S × [(1 + r)/(1 + income yield)]ᵀ; annual compounding.','Years to expiry','Forward price',[0,1,2,3,4,5],[80,90,100,110,120,130]);return items;
+  }
+  if(kind==='dForwardConvergence'||kind==='dFutureConvergence'){
+    const fut=kind==='dFutureConvergence', spots=[100,106,103,110,108],fw=spots.map((s,i)=>s*(1+.04*(1-i/4)));
+    cmp([0,1,2,3,4],[{f:i=>spots[i],name:'Spot (illustrative)',paint:'orange'},{f:i=>fw[i],name:fut?'Futures':'New forward price',paint:color}], 'Positive carry shrinks as maturity approaches; basis = spot − futures/forward.','Time elapsed → maturity','Price',[0,1,2,3,4],[95,100,105,110,115]);return items;
+  }
+  if(kind==='dForwardMTM'){
+    cmp(price,[{f:s=>s-100/1.04,name:'Long contract MTM',paint:color},{f:s=>100/1.04-s,name:'Short contract MTM',paint:'red'}],'One year remains; delivery price 100, r = 4%; V = S − PV(K).','Current spot price','Contract value',ticks);return items;
+  }
+  if(['dFRALong','dFRAShort','dSwapPayFixed','dSwapReceiveFixed','dSwapCompare'].includes(kind)){
+    const fra=kind.startsWith('dFRA'),short=kind.endsWith('Short')||kind.endsWith('ReceiveFixed');
+    const pay=r=>fra?(r-5)*.5/(1+r/100*.5):(r-5)*.5;
+    const receive=r=>-pay(r),xs=fra?sample(0,10,20):[0,5,10];
+    const note=fra?'Notional 100, fixed 5%, 6 months; settlement discounted at observed rate.':'Notional 100, fixed 5%, 6-month period; net cash flow at payment date.';
+    cmp(xs,kind==='dSwapCompare'?[{f:pay,name:'Pay fixed',paint:color},{f:receive,name:'Receive fixed',paint:'red'}]:[{f:short?receive:pay,name:short?'Receive fixed, pay floating':'Pay fixed, receive floating',paint:color,smooth:fra}],note,'Observed floating rate (%)','Net cash flow',[0,2.5,5,7.5,10]);return items;
+  }
+  if(kind==='dFRATimeline'){
+    line(.10,.52,.90,.52);for(const [x,t] of [[.1,'Trade date'],[.45,'FRA settlement'],[.9,'Loan maturity']]){dot(x,.52,'ink');label(x-.08,.43,t,'ink',13);}
+    arrow(.10,.68,.45,.68,'blue');label(.11,.73,'3-month forward start','blue',13);
+    arrow(.45,.30,.90,.30,'orange');label(.48,.24,'6-month interest period','orange',13);
+    label(.07,.84,'Today: agree fixed rate. At 3 months: observe rate, settle PV.','ink',13);
+    label(.07,.09,'Underlying loan period ends at 9 months; no principal exchanged.','ink',12);return items;
+  }
+  if(kind==='dFutureMargin'||kind==='dFutureMarginCall'){
+    const mc=kind==='dFutureMarginCall',bal=mc?[20,17,13,20,18,22]:[20,24,21,16,23,26];
+    cmp([0,1,2,3,4,5],[{f:i=>bal[i],name:'Margin balance',paint:color,dot:true},{f:()=>15,name:'Maintenance margin',paint:'red',dashed:true},{f:()=>20,name:'Initial margin',paint:'orange',dashed:true}],(mc?'Day 2 balance 13 < maintenance 15; top up 7 to initial 20 before day 3.':'Long one unit, initial margin 20; daily P/L = price change; no margin call here.'),'Trading day','Margin balance',[0,1,2,3,4,5],[10,15,20,25,30]);return items;
+  }
+  if(kind==='dConvexity'){
+    const xs=sample(0,10,30),f=r=>(r-5)*.5, g=r=>f(r)/(1+r/100*.5);
+    cmp(xs,[{f,name:'Linear futures-equivalent payoff',paint:color,smooth:true},{f:g,name:'FRA: discounted settlement',paint:'red',smooth:true}],'Same notional 100, fixed rate 5%, half-year; compare timing, not actual quotes.','Floating rate (%)','Settlement amount',[0,2.5,5,7.5,10]);return items;
+  }
+  if(kind==='dFutureRate'){
+    cmp([0,5,10],[{f:r=>100-r,name:'Futures quote = 100 − implied rate',paint:color}],'A rate rise means a fall in the quoted short-term rate futures price.','Implied annual rate (%)','Futures quote',[0,2.5,5,7.5,10],[90,92.5,95,97.5,100]);return items;
+  }
+  if(kind==='dSwapTimeline'||kind==='dCDS'){
+    const cds=kind==='dCDS';
+    label(.08,.84,cds?'Protection buyer':'Fixed-rate payer','ink',14);label(.68,.84,cds?'Protection seller':'Floating-rate payer','ink',14);
+    add({type:'rectangle',a:p(.06,.54),b:p(.26,.77),color:'blue',label:cds?'Buyer':'Party A'});
+    add({type:'rectangle',a:p(.72,.54),b:p(.92,.77),color:'red',label:cds?'Seller':'Party B'});
+    arrow(.27,.71,.71,.71,'blue');label(.34,.75,cds?'Periodic premium':'Fixed interest','blue');
+    arrow(.71,.59,.27,.59,'red');label(.34,.54,cds?'Credit-event payment':'Floating interest','red');
+    line(.10,.30,.90,.30);for(let i=0;i<5;i++){const x=.10+.20*i;dot(x,.30,'ink');label(x-.025,.24,'t'+i,'ink',11);}
+    label(.08,.12,cds?'Premium payments stop after covered credit event or maturity.':'Net periodic interest exchange; notional normally not exchanged.','ink',12);
+    return items;
+  }
+  if(kind==='dSwapFRA'){
+    line(.10,.47,.90,.47);
+    for(let i=0;i<5;i++){const x=.10+.20*i;dot(x,.47,'ink');label(x-.03,.41,'t'+i,'ink',12);}
+    for(let i=0;i<4;i++){const x=.10+.20*i;arrow(x,.62,x+.18,.62,'blue');label(x+.025,.67,'FRA '+(i+1),'blue',12);}
+    arrow(.10,.24,.90,.24,'green');label(.24,.18,'Swap: same fixed rate for every payment','green',13);
+    label(.07,.84,'FRAs each have their own forward fixed rate; the swap rate is a par rate.','ink',12);
+    return items;
+  }
+  if(kind==='dSwapCurve'){
+    const rates=[.02,.03,.04,.05,.06],disc=rates.map((r,i)=>(1+r)**(-(i+1))),fw=rates.map((r,i)=>i?disc[i-1]/disc[i]-1:r),par=disc.map((d,i)=>(1-d)/disc.slice(0,i+1).reduce((a,b)=>a+b,0));
+    cmp([1,2,3,4,5],[{f:i=>rates[i-1]*100,name:'Spot rate',paint:color},{f:i=>fw[i-1]*100,name:'One-year forward',paint:'orange'},{f:i=>par[i-1]*100,name:'Par swap rate',paint:'green'}],'Annual periods; forward and par rates calculated from spot discount factors.','Maturity (years)','Annual rate (%)',[1,2,3,4,5]);return items;
+  }
+  if(kind==='dCallTime'||kind==='dPutTime'||kind==='dCallBounds'||kind==='dPutBounds'){
+    const call=kind.startsWith('dCall'),prop=call?'c':'p',pv=100*Math.exp(-.04),floor=s=>call?Math.max(s-pv,0):Math.max(pv-s,0),theo=s=>derivativeOption(s)[prop];
+    const bounds=kind.endsWith('Bounds');
+    cmp(sample(0,200),[{f:theo,name:'European option value',paint:color,smooth:true},{f:floor,name:bounds?'Lower bound':'Discounted exercise value',paint:'orange',smooth:true},...(bounds?[{f:call?s=>s:()=>pv,name:'Upper bound',paint:'green',smooth:true}]:[])],bounds?'No dividends, K = 100, r = 4%, T = 1y.':'Time value = option value less discounted exercise value; K = 100, T = 1y.','Current underlying price','Option value',ticks);return items;
+  }
+  if(['dOptionUnderlying','dOptionStrike','dOptionVol','dOptionMaturity'].includes(kind)){
+    const config={dOptionUnderlying:[0,200,'Current underlying price',s=>derivativeOption(s)],dOptionStrike:[40,160,'Strike price',k=>derivativeOption(100,k)],dOptionVol:[0,60,'Volatility (%)',v=>derivativeOption(100,100,1,v/100)],dOptionMaturity:[0,3,'Time to maturity (years)',t=>derivativeOption(100,100,t,.25,0)]}[kind];
+    const [lo,hi,xname,fn]=config;
+    cmp(sample(lo,hi),[{f:v=>fn(v).c,name:'European call',paint:color,smooth:true},{f:v=>fn(v).p,name:'European put',paint:'red',smooth:true}],'Illustration: no dividends; other inputs held constant; '+(kind==='dOptionMaturity'?'r = 0.':'r = 4%.'),xname,'Option value',sample(lo,hi,4));return items;
+  }
+  const parity={
+    dProtectivePut:[s=>s+put(s),'Stock + put',s=>s,'Stock alone','K = 100; terminal payoff, before purchase cost.'],
+    dFiduciaryCall:[s=>100+c(s),'Bond + call',()=>100,'Bond alone','Bond pays 100 at expiry; terminal payoff, before cost.'],
+    dParity:[s=>s+put(s),'Stock + put',s=>100+c(s),'Bond + call (same payoff)','Both portfolios have identical terminal values; S + P = C + PV(K).'],
+    dSyntheticForward:[s=>c(s)-put(s),'Long call − long put',fwd,'Long forward (same payoff)','K = 100; ignore inception premiums for terminal payoff.'],
+    dSyntheticPut:[s=>c(s)+100-s,'Call + bond − stock',put,'Long put (same payoff)','Bond pays K at expiry; terminal payoffs coincide.'],
+    dSyntheticCall:[s=>put(s)+s-100,'Put + stock − bond',c,'Long call (same payoff)','Bond repayment K at expiry; terminal payoffs coincide.'],
+    dSyntheticStock:[s=>c(s)-put(s)+100,'Call − put + bond',s=>s,'Long stock (same payoff)','Bond pays K at expiry; terminal payoffs coincide.'],
+    dSyntheticBond:[s=>s+put(s)-c(s),'Stock + put − call',()=>100,'Bond (same payoff)','Bond pays K at expiry; terminal payoffs coincide.'],
+    dForwardParity:[s=>c(s)-put(s),'Call − put',s=>s-100,'Forward payoff (same)','K = 100; C − P = PV(F₀ − K) under put–call forward parity.'],
+    dEquityDebt:[s=>Math.max(s-100,0),'Equity payoff',s=>Math.min(s,100),'Debt payoff','Firm asset value S, promised debt 100, limited liability.']
+  };
+  if(kind==='dCreditExposure'){
+    cmp(price,[{f:c,name:'Call buyer / long forward exposure',paint:color},{f:put,name:'Short forward exposure',paint:'red'}],'At maturity option seller has no positive exposure; either forward side may be owed.','Underlying price at expiry','Positive exposure',ticks);return items;
+  }
+  if(parity[kind]){
+    const [a,an,b,bn,note]=parity[kind];
+    cmp(price,[{f:a,name:an,paint:color},{f:b,name:bn,paint:'orange',dashed:true}],note,kind==='dEquityDebt'?'Firm asset value at expiry':'Underlying price at expiry','Terminal payoff',ticks);return items;
+  }
+  if(kind.startsWith('dBinomial')){
+    const S=100,U=120,D=80,K=100,R=1.04,q=(R*S-D)/(U-D),isPut=kind==='dBinomialPut',isStock=kind==='dBinomialStock',hedge=kind==='dBinomialHedge';
+    const fu=isPut?putPayoff(U,K):callPayoff(U,K),fd=isPut?putPayoff(D,K):callPayoff(D,K),v=(q*fu+(1-q)*fd)/R,delta=(fu-fd)/(U-D);
+    const val=isStock?'S₀ = 100':hedge?'Δ = '+delta.toFixed(2)+' shares; short 1 call':(isPut?'P₀ = ':'C₀ = ')+v.toFixed(2);
+    const up=isStock?'Sᵤ = 120':hedge?'ΔSᵤ − Cᵤ = '+(delta*U-fu).toFixed(2):'Payoff = '+fu;
+    const down=isStock?'Sᵈ = 80':hedge?'ΔSᵈ − Cᵈ = '+(delta*D-fd).toFixed(2):'Payoff = '+fd;
+    dot(.18,.50,color);dot(.72,.74,'green');dot(.72,.26,'red');
+    arrow(.20,.51,.69,.73,'green');arrow(.20,.49,.69,.27,'red');
+    label(.06,.56,val,'ink',14);label(.65,.80,up,'green',14);label(.65,.19,down,'red',14);
+    label(.33,.65,'q = '+q.toFixed(2),'green',12);label(.33,.33,'1 − q = '+(1-q).toFixed(2),'red',12);
+    label(.06,.09,hedge?'Same payoff in both states; discount riskless cash flow at 4%.':'One period, strike 100; risk-neutral q = (1.04 − 0.8) / (1.2 − 0.8).','ink',12);
+    label(.08,.87,'Today (t = 0)                    Expiry (t = 1)','ink',12);return items;
+  }
+  const strat={
+    dCoveredCall:[s=>s-100-c(s)+10,'Long stock + short call',[100]],
+    dBullCall:[s=>callPayoff(s,90)-callPayoff(s,110)-8,'Long 90 call / short 110 call, debit 8',[90,110]],
+    dBearPut:[s=>putPayoff(s,110)-putPayoff(s,90)-8,'Long 110 put / short 90 put, debit 8',[90,110]],
+    dLongStraddle:[s=>c(s)+put(s)-20,'Buy call and put K = 100, debit 20',[100]],
+    dShortStraddle:[s=>20-c(s)-put(s),'Sell call and put K = 100, credit 20',[100]],
+    dLongStrangle:[s=>callPayoff(s,110)+putPayoff(s,90)-10,'Long 110 call + long 90 put, debit 10',[90,110]],
+    dShortStrangle:[s=>10-callPayoff(s,110)-putPayoff(s,90),'Short 110 call + short 90 put, credit 10',[90,110]],
+    dButterfly:[s=>callPayoff(s,80)-2*c(s)+callPayoff(s,120)-6,'Calls: +80, −2 × 100, +120; debit 6',[80,100,120]],
+    dIronCondor:[s=>putPayoff(s,80)-putPayoff(s,90)-callPayoff(s,110)+callPayoff(s,120)+4,'Long 80P, short 90P/110C, long 120C; credit 4',[80,90,110,120]],
+    dCollar:[s=>s-100+putPayoff(s,90)-callPayoff(s,110),'Long stock at 100, long 90P, short 110C; zero net premium',[90,110]]
+  };
+  if(strat[kind]){const [f,note,strikes]=strat[kind];cmp([0,...strikes,200],[{f,name:'Net profit at expiry',paint:color}],note,'Underlying price at expiry','Profit',ticks);return items;}
+  return [];
+}
+
 const CHART_TEMPLATES = {
   bar: 'Vertical bars',
   horizontal: 'Horizontal bars',
   histogram: 'Histogram',
   ...Object.fromEntries(Object.entries(DISTRIBUTIONS).map(([kind, [name]]) => [kind, name])),
   ...REGRESSION_TEMPLATES,
+  ...DERIVATIVE_TEMPLATES,
 };
 
 /* The bars are normal graph rectangles, not a chart that recalculates when edited. */
 function chartTemplate(kind, view, color) {
   if (!Object.hasOwn(CHART_TEMPLATES, kind)) return [];
   if (isRegression(kind)) return regressionTemplate(kind, view, color);
+  if (isDerivative(kind)) return derivativeTemplate(kind, view, color);
   const { xmin, xmax, ymin, ymax } = view;
   const x = (t) => xmin * (1 - t) + xmax * t;
   const y = (t) => ymin * (1 - t) + ymax * t;
@@ -1149,9 +1404,10 @@ class GraphEditor extends Modal {
     });
     const chartOption = (id,label) => ({id,label,choose:()=>this.insertChart(id)});
     this.insertChartMenu = this.makeFlyout(bar, 'Insert Charts', h, [
-      ...Object.entries(CHART_TEMPLATES).filter(([id])=>!isDistribution(id)&&!isRegression(id)).map(([id,name])=>chartOption(id,name)),
+      ...Object.entries(CHART_TEMPLATES).filter(([id])=>!isDistribution(id)&&!isRegression(id)&&!isDerivative(id)).map(([id,name])=>chartOption(id,name)),
       {label:'Distribution curves', children:Object.entries(DISTRIBUTIONS).map(([id,[name]])=>chartOption(id,name))},
-      {label:'Linear regression', children:Object.entries(REGRESSION_TEMPLATES).map(([id,name])=>chartOption(id,name))}
+      {label:'Linear regression', children:Object.entries(REGRESSION_TEMPLATES).map(([id,name])=>chartOption(id,name))},
+      {label:'Derivatives', children:Object.entries(DERIVATIVE_GROUPS).map(([label,group])=>({label,children:Object.entries(group).map(([id,name])=>chartOption(id,name))}))}
     ]);
     this.insertChartButtons = this.insertChartMenu.items;
 
@@ -1346,32 +1602,39 @@ class GraphEditor extends Modal {
     trigger.setAttribute('aria-label',label);trigger.setAttribute('aria-expanded','false');trigger.setAttribute('aria-haspopup','true');
     const panel=h(wrap,'div','sg-flyout-panel');panel.hidden=true;
     const items={}, groups=[];
-    const closeGroups=(except=null)=>{for(const group of groups)if(group!==except){group.panel.hidden=true;group.button.setAttribute('aria-expanded','false');}};
+    const collapse=group=>{group.panel.hidden=true;group.button.setAttribute('aria-expanded','false');group.children.forEach(collapse);};
+    const closeGroups=(except=null)=>{for(const group of groups)if(group!==except)collapse(group);};
     const close=()=>{panel.hidden=true;trigger.setAttribute('aria-expanded','false');closeGroups();};
     const open=()=>{for(const m of this.menuControllers)if(m!==ctl)m.close();panel.hidden=false;trigger.setAttribute('aria-expanded','true');
       if(panel.getBoundingClientRect){panel.style.left='0';panel.style.right='auto';const b=panel.getBoundingClientRect(),w=wrap.ownerDocument.defaultView?.innerWidth||W;if(b.right>w-12){panel.style.left='auto';panel.style.right='0';}}};
     const ctl={wrap,trigger,panel,items,close,open};this.menuControllers.push(ctl);
-    const leaf=(container,o)=>{
-      const b=h(container,'button','sg-flyout-item',o.label); b.type='button';
-      if(o.shortcut)b.title='Shortcut: '+o.shortcut.toUpperCase();
-      items[o.id]=b;b.addEventListener('click',()=>{close();this.commitInput();o.choose();this.focusStage();});
-      b.addEventListener('mouseenter',()=>{if(container===panel)closeGroups();});
-      return b;
+    const renderOptions=(container,defs,siblings,depth=0)=>{
+      const closeSiblings=(except=null)=>{for(const g of siblings)if(g!==except)collapse(g);};
+      for(const o of defs){
+        if(!o.children){
+          const b=h(container,'button','sg-flyout-item',o.label);b.type='button';
+          if(o.shortcut)b.title='Shortcut: '+o.shortcut.toUpperCase();
+          items[o.id]=b;b.addEventListener('click',()=>{close();this.commitInput();o.choose();this.focusStage();});
+          b.addEventListener('mouseenter',()=>closeSiblings());
+          continue;
+        }
+        const groupWrap=h(container,'div','sg-flyout-group');
+        const b=h(groupWrap,'button','sg-flyout-item sg-flyout-group-button',o.label+(depth?' ▾':' ›'));
+        b.type='button';b.setAttribute('aria-expanded','false');b.setAttribute('aria-haspopup','true');
+        // Second-level categories expand within the scrollable first submenu, avoiding clipped flyouts.
+        const sub=h(groupWrap,'div',depth?'sg-flyout-subpanel sg-flyout-inline':'sg-flyout-subpanel');sub.hidden=true;
+        const group={panel:sub,button:b,children:[]};siblings.push(group);
+        const expand=()=>{closeSiblings(group);sub.hidden=false;b.setAttribute('aria-expanded','true');
+          if(!depth&&sub.getBoundingClientRect){const w=wrap.ownerDocument.defaultView?.innerWidth||W;if(w>700){
+            sub.style.left='100%';sub.style.right='auto';const box=sub.getBoundingClientRect();if(box.right>w-12){sub.style.left='auto';sub.style.right='100%';}}}};
+        groupWrap.addEventListener('mouseenter',expand);
+        b.addEventListener('click',expand);
+        b.addEventListener('pointerup',e=>{if(e.pointerType==='touch')expand();});
+        b.addEventListener('keydown',e=>{if(e.key==='ArrowRight'||e.key==='ArrowDown'){e.preventDefault();expand();sub.firstElementChild?.focus();}});
+        renderOptions(sub,o.children,group.children,depth+1);
+      }
     };
-    for(const o of options){
-      if(!o.children){leaf(panel,o);continue;}
-      const groupWrap=h(panel,'div','sg-flyout-group');
-      const b=h(groupWrap,'button','sg-flyout-item sg-flyout-group-button',o.label+' ›');b.type='button';b.setAttribute('aria-expanded','false');
-      const sub=h(groupWrap,'div','sg-flyout-subpanel');sub.hidden=true;
-      const group={panel:sub,button:b};groups.push(group);
-      const expand=()=>{closeGroups(group);sub.hidden=false;b.setAttribute('aria-expanded','true');
-        if(sub.getBoundingClientRect){const w=wrap.ownerDocument.defaultView?.innerWidth||W;if(w>700){sub.style.left='100%';sub.style.right='auto';const box=sub.getBoundingClientRect();if(box.right>w-12){sub.style.left='auto';sub.style.right='100%';}}}};
-      groupWrap.addEventListener('mouseenter',expand);
-      b.addEventListener('click',expand);
-      b.addEventListener('pointerup',e=>{if(e.pointerType==='touch')expand();});
-      b.addEventListener('keydown',e=>{if(e.key==='ArrowRight'){e.preventDefault();expand();sub.firstElementChild?.focus();}});
-      for(const child of o.children)leaf(sub,child);
-    }
+    renderOptions(panel,options,groups);
     wrap.addEventListener('mouseenter',open);
     wrap.addEventListener('mouseleave',()=>{if(!wrap.contains?.(wrap.ownerDocument.activeElement))close();});
     wrap.addEventListener('focusout',e=>{if(!wrap.contains?.(e.relatedTarget))close();});
@@ -1391,8 +1654,10 @@ class GraphEditor extends Modal {
     if (!shapes.length) return;
     this.setTool('select');
     this.checkpoint();
+    // Only a new empty drawing gets its redundant background axes hidden. Existing sketches keep their view.
+    if (isDerivative(kind) && this.data.items.length===0) { this.data.view.axes=false; if(this.fields?.axes)this.fields.axes.checked=false; }
     this.data.items.push(...shapes);
-    this.selected = isRegression(kind) ? shapes.map(it=>it.id) : [shapes[0].id];
+    this.selected = isRegression(kind)||isDerivative(kind) ? shapes.map(it=>it.id) : [shapes[0].id];
     this.render();
   }
 
@@ -2386,4 +2651,4 @@ class SketchGraphPlugin extends Plugin {
 }
 
 module.exports = SketchGraphPlugin;
-module.exports.internals = { GraphEditor, removeBlock, duplicateBlock, replaceBlock, parse, serialize, block, blank, statData, histogramBins, statBox, arrowheadPoints, polyline, distributionDensity, distributionSpec, fontSizeOf, supportsFontSize, selectionOutline, outlineContains, REGRESSION_TEMPLATES, regressionTemplate, ordinaryLeastSquares, selectionSnapshot, freshCopies, parseSelection, rotateSelectionData, translateSelectionData, selectionBounds, resizeSelectionData, resizeFrame, resizeCorners, resizeFactor, itemScale };
+module.exports.internals = { GraphEditor, removeBlock, duplicateBlock, replaceBlock, parse, serialize, block, blank, statData, histogramBins, statBox, arrowheadPoints, polyline, distributionDensity, distributionSpec, fontSizeOf, supportsFontSize, selectionOutline, outlineContains, REGRESSION_TEMPLATES, regressionTemplate, ordinaryLeastSquares, DERIVATIVE_GROUPS, DERIVATIVE_TEMPLATES, derivativeTemplate, derivativeOption, callPayoff, putPayoff, selectionSnapshot, freshCopies, parseSelection, rotateSelectionData, translateSelectionData, selectionBounds, resizeSelectionData, resizeFrame, resizeCorners, resizeFactor, itemScale };

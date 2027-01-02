@@ -117,3 +117,12 @@
 .sg-resize-nwse { cursor: nwse-resize; }
 .sg-resize-nesw { cursor: nesw-resize; }
 .sg-group-resize:hover { fill: var(--interactive-accent, #7c3aed); }
+
+/* Derivatives: expandable subcategories inside the first scrollable flyout. */
+.sg-flyout-subpanel.sg-flyout-inline {
+  position: static; min-width: 0; max-height: none; overflow: visible;
+  margin: 3px 0 4px 8px; padding: 3px 0 3px 6px;
+  border: 0; border-left: 1px solid var(--background-modifier-border, #ddd);
+  border-radius: 0; box-shadow: none;
+}
+.sg-flyout-inline .sg-flyout-item { font-size: 12px; }
